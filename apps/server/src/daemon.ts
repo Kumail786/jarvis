@@ -1,5 +1,11 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { JarvisEventName } from "@jarvis/events";
+import type { SpeechToTextSession, VoiceProviders } from "@jarvis/voice";
+import { createAzureVoiceProviders } from "@jarvis/voice";
+import { createLogger } from "@jarvis/shared";
 import { createJarvis, type CreateJarvisOptions, type Jarvis } from "./bootstrap.js";
 import { WebSocketApprovalPrompter } from "./approval-prompter.js";
 
@@ -35,8 +41,25 @@ interface ClientMessage {
   agentTaskId?: string;
 }
 
+interface ClientVoiceState {
+  session: SpeechToTextSession;
+  /** True while we've sent synthesized audio the client should still be playing — the barge-in window. */
+  speaking: boolean;
+}
+
 export interface DaemonOptions extends Omit<CreateJarvisOptions, "prompter"> {
   port?: number;
+}
+
+function loadAzureRegion(dataDir: string): string | undefined {
+  const path = join(dataDir, "voice.json");
+  if (!existsSync(path)) return undefined;
+  try {
+    const config = JSON.parse(readFileSync(path, "utf8")) as { azureRegion?: string };
+    return config.azureRegion;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface Daemon {
@@ -53,6 +76,7 @@ export interface Daemon {
  */
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const port = options.port ?? 4317;
+  const dataDir = options.dataDir ?? join(homedir(), ".jarvis");
   const clients = new Set<WebSocket>();
 
   const broadcast = (message: unknown): void => {
@@ -61,6 +85,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       if (client.readyState === client.OPEN) client.send(data);
     }
   };
+  const send = (socket: WebSocket, message: unknown): void => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+  };
 
   const prompter = new WebSocketApprovalPrompter(broadcast);
   const jarvis = await createJarvis({ ...options, prompter });
@@ -68,6 +95,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   for (const eventName of RELAYED_EVENTS) {
     jarvis.events.on(eventName, (payload) => broadcast({ kind: "event", event: eventName, payload }));
   }
+
+  // Voice (PLAN.md §16, §56) is optional — a fresh install with no Azure key
+  // configured yet should still run everything else fine.
+  let voice: VoiceProviders | undefined;
+  const azureRegion = loadAzureRegion(dataDir);
+  if (azureRegion) {
+    try {
+      voice = await createAzureVoiceProviders(azureRegion, createLogger("voice"));
+    } catch (error) {
+      jarvis.events.emit("system.error", {
+        message: `Voice unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
+  const voiceStates = new WeakMap<WebSocket, ClientVoiceState>();
 
   const wss = new WebSocketServer({ port });
 
@@ -86,7 +128,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       }),
     );
 
-    socket.on("message", (raw) => {
+    const stopVoiceSession = (): void => {
+      const state = voiceStates.get(socket);
+      if (!state) return;
+      voiceStates.delete(socket);
+      void state.session.stop();
+    };
+
+    socket.on("message", (raw, isBinary) => {
+      if (isBinary) {
+        // A chunk of mic PCM audio for whatever voice session this client has open.
+        const state = voiceStates.get(socket);
+        if (!state) return;
+        const buffer = raw as Buffer;
+        const chunk = new Uint8Array(buffer.byteLength);
+        chunk.set(buffer);
+        state.session.pushAudio(chunk.buffer);
+        return;
+      }
+
       let message: ClientMessage;
       try {
         message = JSON.parse(raw.toString()) as ClientMessage;
@@ -106,10 +166,54 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         prompter.respond(message.requestId, message.decision);
       } else if (message.kind === "agent.cancel" && message.agentTaskId) {
         jarvis.agentRuntime.cancel(message.agentTaskId);
+      } else if (message.kind === "voice.start") {
+        if (!voice) {
+          send(socket, { kind: "event", event: "system.error", payload: { message: "Voice isn't configured (no Azure Speech key in Keychain)." } });
+          return;
+        }
+        stopVoiceSession();
+        const session = voice.stt.startSession({
+          onTranscript: (event) => {
+            send(socket, { kind: "event", event: event.isFinal ? "speech.final" : "speech.partial", payload: { transcript: event.text } });
+            if (!event.isFinal || !event.text.trim()) return;
+
+            jarvis.supervisor
+              .handleMessage(event.text)
+              .then(async (responseText) => {
+                if (!voice) return;
+                const audio = await voice.tts.synthesize(responseText, "en-US");
+                const state = voiceStates.get(socket);
+                if (state) state.speaking = true;
+                if (socket.readyState === socket.OPEN) socket.send(Buffer.from(audio));
+              })
+              .catch((error: unknown) => {
+                send(socket, { kind: "event", event: "system.error", payload: { message: error instanceof Error ? error.message : String(error) } });
+              });
+          },
+          onSpeechStart: () => {
+            // Barge-in (PLAN.md §16): the user started talking while Jarvis's
+            // response audio might still be playing — tell the client to stop.
+            const state = voiceStates.get(socket);
+            if (state?.speaking) {
+              state.speaking = false;
+              send(socket, { kind: "voice.interrupt" });
+            }
+          },
+          onError: (message2) => send(socket, { kind: "event", event: "system.error", payload: { message: message2 } }),
+        });
+        voiceStates.set(socket, { session, speaking: false });
+      } else if (message.kind === "voice.stop") {
+        stopVoiceSession();
+      } else if (message.kind === "voice.playback_ended") {
+        const state = voiceStates.get(socket);
+        if (state) state.speaking = false;
       }
     });
 
-    socket.on("close", () => clients.delete(socket));
+    socket.on("close", () => {
+      clients.delete(socket);
+      stopVoiceSession();
+    });
   });
 
   return {

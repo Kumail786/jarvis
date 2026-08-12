@@ -136,6 +136,9 @@ importers:
       '@jarvis/tasks':
         specifier: workspace:*
         version: link:../../packages/tasks
+      '@jarvis/voice':
+        specifier: workspace:*
+        version: link:../../packages/voice
       ws:
         specifier: ^8.21.3
         version: 8.21.3

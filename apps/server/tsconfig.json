@@ -18,6 +18,7 @@
     { "path": "../../packages/permissions" },
     { "path": "../../packages/shared" },
     { "path": "../../packages/skills" },
-    { "path": "../../packages/tasks" }
+    { "path": "../../packages/tasks" },
+    { "path": "../../packages/voice" }
   ]
 }

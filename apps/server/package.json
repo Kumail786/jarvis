@@ -27,6 +27,7 @@
     "@jarvis/shared": "workspace:*",
     "@jarvis/skills": "workspace:*",
     "@jarvis/tasks": "workspace:*",
+    "@jarvis/voice": "workspace:*",
     "ws": "^8.21.3"
   },
   "devDependencies": {
