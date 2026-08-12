@@ -2,7 +2,6 @@ import {
   AudioConfig,
   AudioInputStream,
   AudioStreamFormat,
-  AutoDetectSourceLanguageConfig,
   ResultReason,
   SpeechConfig,
   SpeechRecognizer,
@@ -10,8 +9,16 @@ import {
 import type { Logger } from "@jarvis/shared";
 import type { SpeechToTextSession, STTProvider } from "./types.js";
 
-/** English + Urdu (Pakistan) — the languages the source spec calls for (§16). */
-const CANDIDATE_LANGUAGES = ["en-US", "ur-PK"];
+/**
+ * English + Urdu (Pakistan) were meant to run as live auto-detected candidates
+ * (PLAN.md §16), but real testing against the live Azure resource proved
+ * continuous language ID between en-US and ur-PK isn't accepted on this
+ * tier/region — every session gets rejected with "Invalid 'language' query
+ * parameter" (websocket error 1007) before any audio is even sent. A single
+ * fixed recognition language works fine, so that's the honest fallback until
+ * that's resolved (e.g. a paid tier, or a different LID candidate set).
+ */
+const DEFAULT_RECOGNITION_LANGUAGE = "en-US";
 
 export class AzureSTTProvider implements STTProvider {
   constructor(
@@ -26,11 +33,11 @@ export class AzureSTTProvider implements STTProvider {
     onError: (message: string) => void;
   }): SpeechToTextSession {
     const speechConfig = SpeechConfig.fromSubscription(this.key, this.region);
+    speechConfig.speechRecognitionLanguage = DEFAULT_RECOGNITION_LANGUAGE;
     const format = AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
     const pushStream = AudioInputStream.createPushStream(format);
     const audioConfig = AudioConfig.fromStreamInput(pushStream);
-    const autoDetect = AutoDetectSourceLanguageConfig.fromLanguages(CANDIDATE_LANGUAGES);
-    const recognizer = SpeechRecognizer.FromConfig(speechConfig, autoDetect, audioConfig);
+    const recognizer = new SpeechRecognizer(speechConfig, audioConfig);
 
     recognizer.recognizing = (_sender, event) => {
       if (event.result.reason === ResultReason.RecognizingSpeech) {
