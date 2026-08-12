@@ -22,9 +22,6 @@
     },
     "clean": {
       "cache": false
-    },
-    "@jarvis/desktop#build": {
-      "outputs": []
     }
   }
 }

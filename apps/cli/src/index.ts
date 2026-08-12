@@ -2,6 +2,7 @@
 import { createLogger } from "@jarvis/shared";
 import { printDoctorReport, runDoctorChecks } from "./doctor.js";
 import { runChat } from "./chat.js";
+import { runStart } from "./start.js";
 
 const logger = createLogger("cli");
 
@@ -23,7 +24,8 @@ function printHelp(): void {
 
 Commands:
   doctor      Check the local environment for missing dependencies/permissions
-  chat        Interactive text conversation with Jarvis
+  chat        Interactive text conversation with Jarvis (standalone, in-process)
+  start       Run the persistent daemon the dashboard/other clients connect to
   status      Show current Jarvis state                         (Phase 1, not yet implemented)
   tasks       List tasks                                        (Phase 1, not yet implemented)
   task inspect <id>   Inspect a task                             (Phase 1, not yet implemented)
@@ -57,6 +59,10 @@ async function main(): Promise<void> {
     }
     case "chat": {
       await runChat();
+      return;
+    }
+    case "start": {
+      await runStart();
       return;
     }
     default: {

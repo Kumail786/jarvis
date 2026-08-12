@@ -11,6 +11,7 @@
     { "path": "../../packages/capabilities" },
     { "path": "../../packages/claude" },
     { "path": "../../packages/computer" },
+    { "path": "../../packages/core" },
     { "path": "../../packages/events" },
     { "path": "../../packages/mcp" },
     { "path": "../../packages/memory" },

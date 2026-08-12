@@ -19,17 +19,20 @@
     "@jarvis/capabilities": "workspace:*",
     "@jarvis/claude": "workspace:*",
     "@jarvis/computer": "workspace:*",
+    "@jarvis/core": "workspace:*",
     "@jarvis/events": "workspace:*",
     "@jarvis/mcp": "workspace:*",
     "@jarvis/memory": "workspace:*",
     "@jarvis/permissions": "workspace:*",
     "@jarvis/shared": "workspace:*",
     "@jarvis/skills": "workspace:*",
-    "@jarvis/tasks": "workspace:*"
+    "@jarvis/tasks": "workspace:*",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
     "vitest": "^3.0.4",
-    "@types/node": "^22.10.7"
+    "@types/node": "^22.10.7",
+    "@types/ws": "^8.18.1"
   }
 }
