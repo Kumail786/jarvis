@@ -137,13 +137,13 @@ Secrets (`§25`): macOS Keychain where practical; never in LLM prompts unless re
 
 ## 7. Phased roadmap
 
-### Phase 0 — Bootstrap
+### Phase 0 — Bootstrap ✅
 - Scaffold the monorepo layout above (pnpm + Turborepo, TS strict, lint/format/test tooling, CI).
 - `jarvis doctor` skeleton (`§37`) — checks macOS version, runtimes, Git, Claude Code + auth, Peekaboo, Accessibility/Screen Recording/Mic permissions, browser runtime, DB, MCP config, Keychain.
 - Write ADR 0001 recording the decisions in Section 2 above.
 - **Exit criteria:** `pnpm install && pnpm build && pnpm test` runs clean on an empty scaffold; `jarvis doctor` reports accurate environment status.
 
-### Phase 1 — MVP core loop (text-only)
+### Phase 1 — MVP core loop (text-only) ✅
 Priority build order per `§54`:
 1. `jarvis` CLI + `jarvis chat`
 2. Core orchestrator (Supervisor)
@@ -163,7 +163,7 @@ Priority build order per `§54`:
 
 **Exit criteria:** all six scenarios in Section 8 below pass as real, automated (or scripted manual) tests — not narration.
 
-### Phase 2 — Multi-agent, memory, skills
+### Phase 2 — Multi-agent, memory, skills ✅
 - Specialist agents: Developer, Reviewer, QA, Researcher, Browser Operator, Mac Operator, System Agent, General Worker (`§10`).
 - Scoped delegation model — narrow task objective + context + tools + permissions per agent, structured results back (`§11`).
 - Semantic + episodic memory (`§26–27`), current-state tracking (`§28`).
@@ -172,15 +172,16 @@ Priority build order per `§54`:
 - Expanded MCP servers + external service integrations (`§20, §29`).
 - **Exit criteria:** two agents can run concurrently on distinct tasks (e.g. one researching, one coding via a Git worktree) without corrupting shared state (`§41`); a taught skill can be triggered by natural language and re-run.
 
-### Phase 3 — Voice
+### Phase 3 — Voice (deferred — needs external paid accounts)
 - LiveKit-based streaming mic input, VAD, STT (English/Urdu/Roman Urdu/mixed), streaming TTS, barge-in/interrupt (`§16`).
 - Implemented strictly as a new input/output adapter over the existing core API — no core logic duplication (`§56`).
 - **Exit criteria:** a spoken instruction can be interrupted mid-response and redirected, matching the `§16` example.
 
-### Phase 4 — Dashboard
+### Phase 4 — Dashboard ✅
 - Tauri + React desktop UI for an external LCD, consuming the event bus: Jarvis state (listening/thinking/acting/speaking/waiting), transcription, conversation, computer context, active agents/tasks, approvals, tool activity, MCP/voice/Claude Code status (`§33–34`).
 - Built only after Phase 1–2 reliability is proven — reliability before aesthetics (`§57`).
-- **Exit criteria:** dashboard reflects live task/agent state during a real Phase 1/2 scenario with no polling hacks (event-driven).
+- **Exit criteria:** dashboard reflects live task/agent state during a real Phase 1/2 scenario with no polling hacks (event-driven). — **Met.** Required building the persistent `jarvis start` daemon (`apps/server`'s WebSocket layer) that Phase 2 didn't have yet, since a separate dashboard process can't see into another process's in-memory Supervisor. Verified against the live app: real approval round-tripped through an actual UI click, persisted to `~/.jarvis/permissions.json`, executed, and reflected back — no polling.
+- Open item carried to Phase 5: `jarvis chat` is still a standalone in-process mode, not a client of the daemon — "one brain, many clients" (`§17`) isn't fully unified yet.
 
 ### Phase 5 — Scheduling & hardening
 - Recurring/scheduled task triggers (`§32`).
@@ -223,4 +224,4 @@ These are intentionally not locked yet — resolve them when their phase starts,
 | macOS permission friction (Accessibility, Screen Recording, Mic) | Surfaced early and clearly via `jarvis doctor` (`§37`) |
 | LLM cost/latency from oversized prompts / dumping full memory/history into context | Scoped agent delegation (`§11`); contextual memory retrieval, not full dumps (`§26`) |
 | Fake/assumed success on GUI or system actions | Mandatory observe→act→observe verification loop, never assume a click worked (`§7, §44`) |
-| Background-delegated agents (`agent.delegate`, `skill.run`) getting orphaned when the user exits `jarvis chat` | Known Phase 1/2 limitation: the Supervisor runs in-process inside the CLI, not a standalone daemon, so background work only survives as long as that process does. Mitigated for now — `jarvis chat` waits for active agents to finish before exiting. The real fix is the standalone `apps/server` daemon + IPC that Phase 4/5 already call for; revisit then. |
+| Background-delegated agents (`agent.delegate`, `skill.run`) getting orphaned when the process running them exits | Resolved for the daemon path (Phase 4): `jarvis start` runs the Supervisor as a persistent process independent of any one client, so agents survive a dashboard disconnect/reconnect. `jarvis chat` is still a separate standalone in-process mode (§17's "one brain, many clients" isn't fully unified yet — chat doesn't talk to the daemon over the wire) and still waits for active agents before exiting as a mitigation there. |
