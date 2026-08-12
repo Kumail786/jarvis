@@ -89,7 +89,9 @@ interface PeekabooPermission {
 }
 
 function readPeekabooPermissions(): PeekabooPermission[] | undefined {
-  const out = tryRun("peekaboo", ["permissions", "--json"]);
+  // --no-remote: Peekaboo's bridge daemon reports stale/incorrect grant status —
+  // see the comment in packages/computer/src/peekaboo-client.ts.
+  const out = tryRun("peekaboo", ["permissions", "--json", "--no-remote"]);
   if (!out) return undefined;
   try {
     const parsed = JSON.parse(out) as { data?: { permissions?: PeekabooPermission[] } };
