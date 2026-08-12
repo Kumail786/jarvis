@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-journal
+*.db
+coverage/
+.vscode/*
+!.vscode/extensions.json
+src-tauri/target/

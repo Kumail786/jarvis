@@ -1,0 +1,14 @@
+{
+  "name": "@jarvis/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo \"@jarvis/desktop: Tauri + React scaffold deferred to Phase 4 (see PLAN.md)\"",
+    "dev": "echo \"@jarvis/desktop: Tauri + React scaffold deferred to Phase 4 (see PLAN.md)\"",
+    "test": "echo \"@jarvis/desktop: no tests yet\"",
+    "lint": "echo \"@jarvis/desktop: nothing to lint yet\"",
+    "typecheck": "echo \"@jarvis/desktop: nothing to typecheck yet\"",
+    "clean": "rm -rf dist"
+  }
+}
