@@ -26,6 +26,14 @@ export interface ClaudePrintResult {
  * Supervisor does its own reasoning (intent understanding, planning, tool
  * selection) without a separate ANTHROPIC_API_KEY — it reuses the CLI's existing
  * login (PLAN.md ADR 0001: "reuse Claude Code CLI login" for now).
+ *
+ * Critical: this must never let Claude take real actions of its own. `claude -p`
+ * on this machine otherwise inherits its full native tool set (Bash, Read, Write,
+ * ...) and whatever MCP servers are configured on the user's Claude Code account
+ * (Slack, Gmail, ...) — completely bypassing our CapabilityRegistry and
+ * PermissionGateway (PLAN.md §22: "no capability may bypass this"). So unless a
+ * caller explicitly opts out, every call here is locked to producing only the
+ * structured decision — zero tools, zero MCP servers.
  */
 export function runClaudePrint(prompt: string, options: ClaudePrintOptions = {}): Promise<ClaudePrintResult> {
   const args = ["-p", prompt, "--output-format", "json"];
@@ -33,7 +41,12 @@ export function runClaudePrint(prompt: string, options: ClaudePrintOptions = {})
   if (options.appendSystemPrompt) args.push("--append-system-prompt", options.appendSystemPrompt);
   if (options.model) args.push("--model", options.model);
   if (options.jsonSchema) args.push("--json-schema", JSON.stringify(options.jsonSchema));
-  if (options.allowedTools?.length) args.push("--allowedTools", options.allowedTools.join(","));
+  if (options.allowedTools?.length) {
+    args.push("--allowedTools", options.allowedTools.join(","));
+  } else {
+    // No tools requested — lock the subprocess down to pure reasoning/text output.
+    args.push("--tools", "", "--strict-mcp-config");
+  }
   if (options.maxBudgetUsd) args.push("--max-budget-usd", String(options.maxBudgetUsd));
   if (options.resumeSessionId) args.push("--resume", options.resumeSessionId);
 

@@ -95,7 +95,12 @@ export class Supervisor {
       let decision: Decision;
       try {
         const result = await runClaudePrint(prompt, {
-          systemPrompt: sessionId ? undefined : systemPrompt,
+          // Always re-sent, even on --resume: the CLI does not reliably carry a
+          // custom system prompt forward across separate process invocations —
+          // omitting it here caused resumed turns to silently fall back toward
+          // Claude Code's own default assistant framing (discovered via a real
+          // multi-agent Slack-automation run that mysteriously "forgot" its task).
+          systemPrompt,
           jsonSchema: DECISION_JSON_SCHEMA,
           ...(model ? { model } : {}),
           ...(sessionId ? { resumeSessionId: sessionId } : {}),

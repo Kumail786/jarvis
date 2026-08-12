@@ -92,7 +92,9 @@ export class Worker {
       let decision: WorkerDecision;
       try {
         const result = await runClaudePrint(prompt, {
-          systemPrompt: sessionId ? undefined : systemPrompt,
+          // Always re-sent — see the identical comment in supervisor.ts. Prompt
+          // caching keeps the repeated cost near-zero after the first call.
+          systemPrompt,
           jsonSchema: WORKER_DECISION_JSON_SCHEMA,
           ...(model ? { model } : {}),
           ...(sessionId ? { resumeSessionId: sessionId } : {}),
