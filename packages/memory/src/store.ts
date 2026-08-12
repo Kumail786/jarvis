@@ -116,7 +116,7 @@ export class MemoryStore {
     } else {
       const typeFilter = options.type ? "WHERE type = @type" : "";
       rows = this.db
-        .prepare(`SELECT * FROM memory ${typeFilter} ORDER BY updated_at DESC LIMIT @limit`)
+        .prepare(`SELECT * FROM memory ${typeFilter} ORDER BY updated_at DESC, rowid DESC LIMIT @limit`)
         .all({ type: options.type ?? "", limit }) as MemoryRow[];
     }
 
@@ -124,6 +124,7 @@ export class MemoryStore {
     const now = new Date().toISOString();
     for (const record of records) {
       this.db.prepare(`UPDATE memory SET last_used_at = ? WHERE id = ?`).run(now, record.id);
+      record.lastUsedAt = now;
     }
     return records;
   }
