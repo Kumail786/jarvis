@@ -21,7 +21,10 @@ const WORKER_DECISION_SCHEMA = z.object({
 type WorkerDecision = z.infer<typeof WORKER_DECISION_SCHEMA>;
 const WORKER_DECISION_JSON_SCHEMA = zodToJsonSchema(WORKER_DECISION_SCHEMA);
 
-const MAX_ITERATIONS = 8;
+// GUI-navigation tasks burn 2-3 iterations per observe→act→verify cycle (§44) —
+// 8 was proven too tight by a real Slack-navigation run that ran out of budget one
+// step before typing/sending, having already correctly reached the target channel.
+const MAX_ITERATIONS = 20;
 const MAX_TOOL_RESULT_CHARS = 3000;
 
 export interface WorkerResult {

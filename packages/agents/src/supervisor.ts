@@ -21,7 +21,9 @@ type Decision = z.infer<typeof DECISION_SCHEMA>;
 
 const DECISION_JSON_SCHEMA = zodToJsonSchema(DECISION_SCHEMA);
 
-const MAX_ITERATIONS = 10;
+// See the identical note in worker.ts — raised after a real multi-step delegation
+// scenario (Linear read + Slack navigation) ran out of budget.
+const MAX_ITERATIONS = 18;
 const MAX_TOOL_RESULT_CHARS = 3000;
 
 function buildSystemPrompt(registry: CapabilityRegistry, memoryContext: string): string {
