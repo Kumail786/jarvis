@@ -18,7 +18,8 @@ export interface SnapshotData {
 
 export type ServerMessage =
   | { kind: "snapshot"; data: SnapshotData }
-  | { kind: "event"; event: JarvisEventName; payload: JarvisEventMap[JarvisEventName] };
+  | { kind: "event"; event: JarvisEventName; payload: JarvisEventMap[JarvisEventName] }
+  | { kind: "voice.interrupt" };
 
 export type JarvisPhase = "waiting" | "thinking" | "acting" | "responding";
 

@@ -29,6 +29,12 @@ export function App() {
             activity={jarvis.activity}
             onSend={jarvis.sendMessage}
             disabled={jarvis.connectionStatus !== "connected"}
+            liveTranscript={jarvis.liveTranscript}
+            voiceActive={jarvis.voiceActive}
+            onToggleVoice={() => {
+              if (jarvis.voiceActive) jarvis.stopVoice();
+              else void jarvis.startVoice();
+            }}
           />
         </section>
 

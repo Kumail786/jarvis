@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { ApprovalDecision, ApprovalRequest, CapabilityDescriptor, Task } from "@jarvis/core";
+import { downsampleTo16kHzPCM } from "./audio.js";
 import type { ActivityEntry, JarvisPhase, McpServerSummary, ServerMessage } from "./types.js";
 
 interface State {
@@ -10,6 +11,7 @@ interface State {
   pendingApprovals: Record<string, ApprovalRequest>;
   activity: ActivityEntry[];
   phase: JarvisPhase;
+  liveTranscript: string;
 }
 
 const INITIAL_STATE: State = {
@@ -20,6 +22,7 @@ const INITIAL_STATE: State = {
   pendingApprovals: {},
   activity: [],
   phase: "waiting",
+  liveTranscript: "",
 };
 
 const MAX_ACTIVITY = 200;
@@ -64,9 +67,29 @@ function reduce(state: State, action: Action): State {
     };
   }
 
+  if (message.kind !== "event") {
+    return state; // "voice.interrupt" is handled imperatively before dispatch — never reaches here
+  }
   const { event, payload } = message;
 
   switch (event) {
+    case "speech.partial": {
+      const { transcript } = payload as { transcript: string };
+      return { ...state, liveTranscript: transcript };
+    }
+    case "speech.final": {
+      const { transcript } = payload as { transcript: string };
+      return {
+        ...state,
+        liveTranscript: "",
+        activity: pushActivity(state.activity, {
+          id: `speech-${Date.now()}-${Math.random()}`,
+          at: now,
+          kind: "user",
+          text: transcript,
+        }),
+      };
+    }
     case "task.created": {
       const { task } = payload as { task: Task };
       return {
@@ -221,14 +244,42 @@ function reduce(state: State, action: Action): State {
   }
 }
 
+interface MicCapture {
+  stream: MediaStream;
+  audioContext: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  processor: ScriptProcessorNode;
+  silentGain: GainNode;
+}
+
 export interface JarvisConnection extends State {
+  voiceActive: boolean;
   sendMessage(text: string): void;
   respondApproval(requestId: string, decision: ApprovalDecision): void;
+  startVoice(): Promise<void>;
+  stopVoice(): void;
 }
 
 export function useJarvisConnection(url: string): JarvisConnection {
   const [state, dispatch] = useReducer(reduce, INITIAL_STATE);
+  const [voiceActive, setVoiceActive] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
+  const micRef = useRef<MicCapture | null>(null);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopVoice = useCallback(() => {
+    const mic = micRef.current;
+    if (mic) {
+      mic.processor.disconnect();
+      mic.source.disconnect();
+      mic.silentGain.disconnect();
+      for (const track of mic.stream.getTracks()) track.stop();
+      void mic.audioContext.close();
+      micRef.current = null;
+    }
+    socketRef.current?.send(JSON.stringify({ kind: "voice.stop" }));
+    setVoiceActive(false);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,12 +289,33 @@ export function useJarvisConnection(url: string): JarvisConnection {
       if (cancelled) return;
       dispatch({ type: "connection", status: "connecting" });
       const socket = new WebSocket(url);
+      socket.binaryType = "arraybuffer";
       socketRef.current = socket;
 
       socket.onopen = () => dispatch({ type: "connection", status: "connected" });
-      socket.onmessage = (event: MessageEvent<string>) => {
+      socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
+        if (event.data instanceof ArrayBuffer) {
+          // Synthesized speech audio (MP3) — play it, and let the server know when it ends
+          // so it can clear the barge-in window.
+          const blob = new Blob([event.data], { type: "audio/mpeg" });
+          const objectUrl = URL.createObjectURL(blob);
+          const audio = new Audio(objectUrl);
+          currentAudioRef.current = audio;
+          audio.onended = () => {
+            URL.revokeObjectURL(objectUrl);
+            if (currentAudioRef.current === audio) currentAudioRef.current = null;
+            socketRef.current?.send(JSON.stringify({ kind: "voice.playback_ended" }));
+          };
+          audio.play().catch(() => undefined);
+          return;
+        }
         try {
           const message = JSON.parse(event.data) as ServerMessage;
+          if (message.kind === "voice.interrupt") {
+            currentAudioRef.current?.pause();
+            currentAudioRef.current = null;
+            return;
+          }
           dispatch({ type: "message", message });
         } catch {
           // ignore malformed frames
@@ -272,5 +344,32 @@ export function useJarvisConnection(url: string): JarvisConnection {
     socketRef.current?.send(JSON.stringify({ kind: "approval.respond", requestId, decision }));
   }, []);
 
-  return { ...state, sendMessage, respondApproval };
+  const startVoice = useCallback(async () => {
+    if (micRef.current) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const audioContext = new AudioContext();
+    const source = audioContext.createMediaStreamSource(stream);
+    // ScriptProcessorNode only fires onaudioprocess while connected through to the
+    // destination — route through a zero-gain node so we get the callback without
+    // echoing the mic back out the speakers.
+    const processor = audioContext.createScriptProcessor(4096, 1, 1);
+    const silentGain = audioContext.createGain();
+    silentGain.gain.value = 0;
+
+    processor.onaudioprocess = (event) => {
+      const input = event.inputBuffer.getChannelData(0);
+      const pcm = downsampleTo16kHzPCM(input, audioContext.sampleRate);
+      socketRef.current?.send(pcm.buffer);
+    };
+
+    source.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(audioContext.destination);
+
+    micRef.current = { stream, audioContext, source, processor, silentGain };
+    socketRef.current?.send(JSON.stringify({ kind: "voice.start" }));
+    setVoiceActive(true);
+  }, []);
+
+  return { ...state, voiceActive, sendMessage, respondApproval, startVoice, stopVoice };
 }
