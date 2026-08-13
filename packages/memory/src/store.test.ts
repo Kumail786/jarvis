@@ -78,3 +78,47 @@ describe("MemoryStore", () => {
     expect(store.forget("does-not-exist")).toBe(false);
   });
 });
+
+describe("clear", () => {
+  let dir: string;
+  let store: MemoryStore;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "jarvis-memory-clear-"));
+    store = new MemoryStore(join(dir, "memory.db"));
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("removes everything and reports how many went", () => {
+    store.remember({ content: "teal is the favourite colour", source: "test", type: "preference" });
+    store.remember({ content: "works at Expedey", source: "test", type: "workspace" });
+    expect(store.count()).toBe(2);
+
+    expect(store.clear()).toBe(2);
+    expect(store.count()).toBe(0);
+    expect(store.recall({ query: "teal" })).toEqual([]);
+  });
+
+  it("clears the search index too, so a wiped record can't still match", () => {
+    // The FTS index is a separate table; clearing only `memory` would leave rows that
+    // match a query and then resolve to nothing on the join.
+    store.remember({ content: "a distinctive phrase worth finding", source: "test", type: "preference" });
+    store.clear();
+    store.remember({ content: "something else entirely", source: "test", type: "preference" });
+
+    expect(store.recall({ query: "distinctive phrase" })).toEqual([]);
+    expect(store.count()).toBe(1);
+  });
+
+  it("can clear a single type and leave the rest", () => {
+    store.remember({ content: "prefers dark mode", source: "test", type: "preference" });
+    store.remember({ content: "the billing project is Ledger", source: "test", type: "terminology" });
+
+    expect(store.clear("preference")).toBe(1);
+    expect(store.count()).toBe(1);
+    expect(store.recall({ query: "Ledger" })).toHaveLength(1);
+  });
+});

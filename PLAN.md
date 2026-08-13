@@ -172,10 +172,12 @@ Priority build order per `§54`:
 - Expanded MCP servers + external service integrations (`§20, §29`).
 - **Exit criteria:** two agents can run concurrently on distinct tasks (e.g. one researching, one coding via a Git worktree) without corrupting shared state (`§41`); a taught skill can be triggered by natural language and re-run.
 
-### Phase 3 — Voice ✅ (single-provider, single-language — narrower than originally planned)
+### Phase 3 — Voice ✅ (bilingual English/Urdu, verified end to end)
 - Built on Azure AI Speech (STT + TTS) instead of LiveKit — a single-account, cheap/free-trial-friendly provider beat standing up LiveKit plus separate STT/TTS vendors for a first pass (`§16`, `§61`).
 - Streaming mic capture from the dashboard, streaming TTS playback, barge-in/interrupt — verified against the live daemon.
-- **Known gap vs. the original spec:** multi-language auto-detect (English/Urdu/Roman Urdu/mixed) is rejected by the live Azure resource/tier — empirically confirmed via isolated repro, not assumed. Voice currently runs single fixed-language (`en-US` default). Multi-language remains open for a future pass (either a higher Azure tier, or a provider swap).
+- **Multi-language auto-detect now works — the earlier "known gap" was a misdiagnosis.** It was recorded here that the Azure resource/tier rejected multi-language auto-detect. The real cause was the locale: `ur-PK` is a valid *synthesis* locale but is **not** a recognition locale, so including it made the service reject the entire candidate set with "Invalid 'language' query parameter", which read like a tier limitation. The recognition locale for Urdu is `ur-IN`. With candidates `["en-US", "ur-IN"]` and `LanguageIdMode=Continuous`, live language identification works on the same resource: spoken Urdu returns Urdu script tagged `ur-IN`, spoken English returns English tagged `en-US`, and the agent replies in the language it was addressed in. Verified end to end through the daemon, audio in and audio out.
+  - Note the asymmetry when mapping a transcript to a voice: recognition is `ur-IN`, but the Urdu *voice* is `ur-PK-UzmaNeural` (there is no `ur-IN` neural voice). `voiceForLanguage` handles both spellings.
+  - A separate finding: `hi-IN` also transcribes spoken Urdu accurately (returning Devanagari), so Hindi remains a viable fallback if Urdu recognition is ever unavailable — but `ur-IN` is preferred because it returns the script the user actually reads.
 - Implemented strictly as a new input/output adapter over the existing core API — no core logic duplication (`§56`).
 
 ### Phase 4 — Dashboard ✅

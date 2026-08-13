@@ -14,6 +14,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@jarvis/actuators": "workspace:*",
     "@jarvis/agents": "workspace:*",
     "@jarvis/browser": "workspace:*",
     "@jarvis/capabilities": "workspace:*",

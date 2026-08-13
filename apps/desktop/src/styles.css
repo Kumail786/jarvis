@@ -568,3 +568,139 @@ body {
   color: var(--status-failed);
   border-color: color-mix(in srgb, var(--status-failed) 40%, var(--border));
 }
+
+/* --- Interactive panels -------------------------------------------------- */
+/* Rows that expand are real buttons, so they are keyboard-reachable and
+   screen-reader-announced rather than click-handled divs. */
+
+.capability-filter {
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+.capability-filter:focus {
+  outline: none;
+  border-color: rgba(120, 170, 255, 0.55);
+}
+
+.provider-group-open { background: rgba(255, 255, 255, 0.02); border-radius: 6px; }
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.provider-row:hover { background: rgba(255, 255, 255, 0.05); }
+.provider-row:focus-visible { outline: 2px solid rgba(120, 170, 255, 0.6); outline-offset: -2px; }
+.provider-row .provider-name { flex: 1; }
+
+.capability-list { padding: 2px 6px 8px 26px; display: flex; flex-direction: column; gap: 3px; }
+.capability-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; opacity: 0.85; }
+.capability-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.risk-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.risk-safe { background: #4ade80; }
+.risk-local { background: #60a5fa; }
+.risk-external { background: #fbbf24; }
+.risk-dangerous { background: #f87171; }
+
+.mcp-pending { background: #9ca3af; }
+
+.task-row-button {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.task-row-button:hover { background: rgba(255, 255, 255, 0.05); }
+.task-row-button:focus-visible { outline: 2px solid rgba(120, 170, 255, 0.6); outline-offset: -2px; }
+.task-row-open { background: rgba(255, 255, 255, 0.03); border-radius: 6px; }
+
+.task-row-tools {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+.task-row-chevron { flex: none; opacity: 0.5; transition: transform 120ms ease; }
+.task-row-chevron-open { transform: rotate(90deg); }
+
+.task-detail { padding: 2px 6px 8px 8px; display: flex; flex-direction: column; gap: 3px; }
+
+.toolcall-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 11.5px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.toolcall-head:hover { background: rgba(255, 255, 255, 0.05); }
+.toolcall-head:focus-visible { outline: 2px solid rgba(120, 170, 255, 0.6); outline-offset: -2px; }
+.toolcall-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolcall-time { opacity: 0.5; font-variant-numeric: tabular-nums; }
+.toolcall-mark { flex: none; width: 10px; }
+.toolcall-ok { color: #4ade80; }
+.toolcall-failed { color: #f87171; }
+.toolcall-running { color: #fbbf24; }
+
+.toolcall-detail { padding: 2px 6px 6px 23px; }
+.toolcall-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.45; margin-top: 4px; }
+.toolcall-json {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  max-height: 200px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 5px;
+}
+.toolcall-json-error { color: #fca5a5; }
+
+.header-button {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.header-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+.header-button:focus-visible { outline: 2px solid rgba(120, 170, 255, 0.6); outline-offset: 1px; }
+.header-button:disabled { opacity: 0.4; cursor: default; }

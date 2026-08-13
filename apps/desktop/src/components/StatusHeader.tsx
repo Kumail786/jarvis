@@ -11,10 +11,12 @@ export function StatusHeader({
   phase,
   connectionStatus,
   capabilityCount,
+  onNewConversation,
 }: {
   phase: JarvisPhase;
   connectionStatus: "connecting" | "connected" | "disconnected";
   capabilityCount: number;
+  onNewConversation: () => void;
 }) {
   return (
     <header className="header">
@@ -27,6 +29,15 @@ export function StatusHeader({
         {PHASE_LABEL[phase]}
       </div>
       <div className="header-meta">
+        <button
+          type="button"
+          className="header-button"
+          onClick={onNewConversation}
+          disabled={connectionStatus !== "connected"}
+          title="Start a new conversation. Saved memory is kept — ask Jarvis to clear that."
+        >
+          New conversation
+        </button>
         <span className="header-stat">{capabilityCount} capabilities</span>
         <span className={`connection-dot connection-${connectionStatus}`} aria-hidden="true" />
         <span className="header-stat">{connectionStatus}</span>

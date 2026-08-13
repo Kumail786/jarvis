@@ -13,7 +13,7 @@ export interface SpeechToTextSession {
 export interface STTProvider {
   startSession(handlers: {
     onTranscript: (event: TranscriptEvent) => void;
-    onSpeechStart: () => void;
+    onSpeechStart: (partialTranscript: string) => void;
     onError: (message: string) => void;
   }): SpeechToTextSession;
 }

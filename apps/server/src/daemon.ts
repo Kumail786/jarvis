@@ -3,33 +3,30 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { JarvisEventName } from "@jarvis/events";
+import { matchFastPath } from "@jarvis/agents";
 import type { SpeechToTextSession, VoiceProviders } from "@jarvis/voice";
 import { createAzureVoiceProviders } from "@jarvis/voice";
 import { createLogger } from "@jarvis/shared";
 import { createJarvis, type CreateJarvisOptions, type Jarvis } from "./bootstrap.js";
 import { WebSocketApprovalPrompter } from "./approval-prompter.js";
+import { extractToken, loadOrCreateDaemonToken, tokenMatches } from "./auth.js";
+import { createOrderedSpeaker, type OrderedSpeaker } from "./ordered-speaker.js";
+import { isDeliberateInterruption } from "./barge-in.js";
 
 const RELAYED_EVENTS: JarvisEventName[] = [
   "speech.partial",
   "speech.final",
   "jarvis.started_thinking",
-  "jarvis.plan_created",
   "jarvis.response",
   "task.created",
   "task.started",
   "task.completed",
   "task.failed",
-  "agent.started",
-  "agent.progress",
-  "agent.completed",
   "tool.started",
   "tool.completed",
-  "computer.observed",
   "approval.requested",
   "approval.resolved",
   "memory.created",
-  "integration.connected",
-  "integration.failed",
   "system.error",
 ];
 
@@ -38,13 +35,14 @@ interface ClientMessage {
   text?: string;
   requestId?: string;
   decision?: "allow_once" | "deny" | "allow_for_session" | "persistent_allow";
-  agentTaskId?: string;
 }
 
 interface ClientVoiceState {
   session: SpeechToTextSession;
-  /** True while we've sent synthesized audio the client should still be playing — the barge-in window. */
+  /** True while synthesized audio is still playing on the client — the barge-in window. */
   speaking: boolean;
+  /** Speaker for the reply currently being generated, so barge-in can silence the rest. */
+  speaker?: OrderedSpeaker;
 }
 
 export interface DaemonOptions extends Omit<CreateJarvisOptions, "prompter"> {
@@ -55,8 +53,7 @@ function loadAzureRegion(dataDir: string): string | undefined {
   const path = join(dataDir, "voice.json");
   if (!existsSync(path)) return undefined;
   try {
-    const config = JSON.parse(readFileSync(path, "utf8")) as { azureRegion?: string };
-    return config.azureRegion;
+    return (JSON.parse(readFileSync(path, "utf8")) as { azureRegion?: string }).azureRegion;
   } catch {
     return undefined;
   }
@@ -65,18 +62,24 @@ function loadAzureRegion(dataDir: string): string | undefined {
 export interface Daemon {
   jarvis: Jarvis;
   port: number;
+  token: string;
   close(): Promise<void>;
 }
 
 /**
- * The persistent Jarvis process (PLAN.md §17, §33-34) — the same Supervisor brain
- * `jarvis chat` runs in-process, but reachable by multiple simultaneous clients
- * (the dashboard, and eventually voice) over a plain WebSocket. Every EventBus
- * event is relayed verbatim; a client never has to poll for state.
+ * The persistent Jarvis process — one brain, many clients (CLI, dashboard, voice).
+ *
+ * Two things changed with the agent re-architecture. Utterances are now tried against
+ * the fast-path router first, so "pause" dispatches straight to a capability instead of
+ * paying a model round-trip. And replies are synthesized sentence-by-sentence as they
+ * generate rather than after the whole response completes, which is what keeps spoken
+ * latency tolerable.
  */
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const port = options.port ?? 4317;
   const dataDir = options.dataDir ?? join(homedir(), ".jarvis");
+  const logger = createLogger("daemon");
+  const token = loadOrCreateDaemonToken(dataDir);
   const clients = new Set<WebSocket>();
 
   const broadcast = (message: unknown): void => {
@@ -96,37 +99,114 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     jarvis.events.on(eventName, (payload) => broadcast({ kind: "event", event: eventName, payload }));
   }
 
-  // Voice (PLAN.md §16, §56) is optional — a fresh install with no Azure key
-  // configured yet should still run everything else fine.
   let voice: VoiceProviders | undefined;
   const azureRegion = loadAzureRegion(dataDir);
   if (azureRegion) {
     try {
       voice = await createAzureVoiceProviders(azureRegion, createLogger("voice"));
+      logger.info(`Voice ready (Azure ${azureRegion})`);
     } catch (error) {
-      jarvis.events.emit("system.error", {
-        message: `Voice unavailable: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      logger.warn(`Voice unavailable: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   const voiceStates = new WeakMap<WebSocket, ClientVoiceState>();
 
-  const wss = new WebSocketServer({ port });
+  /**
+   * One utterance, whether typed or spoken. Returns the reply text; `onSpeech` receives
+   * speakable sentences as they are produced so audio can start before the turn ends.
+   */
+  const handleUtterance = async (
+    text: string,
+    onSpeech?: (chunk: string) => void,
+  ): Promise<string> => {
+    const fastPath = matchFastPath(text);
+    if (fastPath) {
+      const task = jarvis.tasks.create(text);
+      jarvis.tasks.setStatus(task.id, "running");
+      try {
+        const reply = await fastPath.run({ registry: jarvis.registry, logger, taskId: task.id });
+        jarvis.tasks.setResult(task.id, reply);
+        jarvis.tasks.setStatus(task.id, "completed");
+        jarvis.events.emit("jarvis.response", { taskId: task.id, text: reply });
+        logger.info(`fast path: ${fastPath.label}`);
+        onSpeech?.(reply);
+        return reply;
+      } catch (error) {
+        // A fast-path miss shouldn't dead-end the request — fall through to the agent,
+        // which can inspect the failure and find another route.
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(`fast path ${fastPath.label} failed, deferring to agent`, { error: message });
+        jarvis.tasks.setStatus(task.id, "failed");
+        jarvis.tasks.setError(task.id, message);
+      }
+    }
+    return jarvis.brain.send(text, onSpeech ? { onSpeech } : {});
+  };
+
+  /**
+   * Starts a spoken reply for one client, superseding anything still being spoken.
+   * Returns undefined when no speech provider is configured, in which case callers fall
+   * back to a text-only reply.
+   */
+  const startSpeaking = (socket: WebSocket, language: string | undefined): OrderedSpeaker | undefined => {
+    const activeVoice = voice;
+    if (!activeVoice) return undefined;
+
+    const state = voiceStates.get(socket);
+    state?.speaker?.cancel();
+
+    const speaker = createOrderedSpeaker({
+      synthesize: (text, lang) => activeVoice.tts.synthesize(text, lang),
+      language,
+      deliver: (audio) => {
+        const current = voiceStates.get(socket);
+        if (current) current.speaking = true;
+        if (socket.readyState === socket.OPEN) socket.send(Buffer.from(audio));
+      },
+      onError: (error: unknown) =>
+        logger.warn("TTS failed", { error: error instanceof Error ? error.message : String(error) }),
+    });
+    if (state) state.speaker = speaker;
+    return speaker;
+  };
+
+  const wss = new WebSocketServer({
+    port,
+    host: "127.0.0.1",
+    verifyClient: ({ req }, done) => {
+      if (tokenMatches(token, extractToken(req.url))) {
+        done(true);
+        return;
+      }
+      logger.warn("Rejected unauthenticated connection", { origin: req.headers.origin ?? "none" });
+      done(false, 401, "Unauthorized");
+    },
+  });
+
+  // Open the agent session at boot rather than on first utterance: MCP servers connect
+  // and their tools load up front, so the first thing the user says isn't slowed by it.
+  jarvis.brain.warmup();
 
   wss.on("connection", (socket) => {
     clients.add(socket);
-    socket.send(
-      JSON.stringify({
+
+    void (async () => {
+      const mcpServers = (await jarvis.brain.mcpServers()).map((server) => ({
+        name: server.name,
+        status: server.status,
+        toolCount: "tools" in server && Array.isArray(server.tools) ? server.tools.length : 0,
+      }));
+      send(socket, {
         kind: "snapshot",
         data: {
           capabilities: jarvis.registry.describeAll(),
           recentTasks: jarvis.tasks.list({ limit: 20 }),
-          activeAgents: jarvis.agentRuntime.listActive(),
           pendingApprovals: prompter.listPending(),
-          mcpServers: jarvis.mcp.listServers(),
+          mcpServers,
+          voice: Boolean(voice),
         },
-      }),
-    );
+      });
+    })();
 
     const stopVoiceSession = (): void => {
       const state = voiceStates.get(socket);
@@ -137,7 +217,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
 
     socket.on("message", (raw, isBinary) => {
       if (isBinary) {
-        // A chunk of mic PCM audio for whatever voice session this client has open.
         const state = voiceStates.get(socket);
         if (!state) return;
         const buffer = raw as Buffer;
@@ -155,51 +234,88 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       }
 
       if (message.kind === "chat.send" && typeof message.text === "string") {
-        jarvis.supervisor.handleMessage(message.text).catch((error: unknown) => {
-          broadcast({
-            kind: "event",
-            event: "system.error",
-            payload: { message: error instanceof Error ? error.message : String(error) },
-          });
-        });
+        // Speak the reply when a voice session is open, whatever the input was. Typing a
+        // follow-up mid-conversation shouldn't silently drop you out of a spoken exchange;
+        // with no voice session running this stays undefined and the reply is text-only.
+        const speaker = voiceStates.has(socket) ? startSpeaking(socket, undefined) : undefined;
+        void handleUtterance(message.text, speaker ? (chunk) => speaker.push(chunk) : undefined).catch(
+          (error: unknown) => {
+            broadcast({
+              kind: "event",
+              event: "system.error",
+              payload: { message: error instanceof Error ? error.message : String(error) },
+            });
+          },
+        );
       } else if (message.kind === "approval.respond" && message.requestId && message.decision) {
         prompter.respond(message.requestId, message.decision);
-      } else if (message.kind === "agent.cancel" && message.agentTaskId) {
-        jarvis.agentRuntime.cancel(message.agentTaskId);
+      } else if (message.kind === "agent.cancel") {
+        void jarvis.brain.interrupt();
+      } else if (message.kind === "session.reset") {
+        // Abandon anything still being spoken along with the transcript, otherwise the
+        // tail of the previous conversation keeps arriving after the reset.
+        voiceStates.get(socket)?.speaker?.cancel();
+        void jarvis.brain
+          .reset()
+          .then(() => {
+            logger.info("Conversation reset");
+            broadcast({ kind: "session.reset" });
+          })
+          .catch((error: unknown) => {
+            send(socket, {
+              kind: "event",
+              event: "system.error",
+              payload: { message: error instanceof Error ? error.message : String(error) },
+            });
+          });
       } else if (message.kind === "voice.start") {
         if (!voice) {
-          send(socket, { kind: "event", event: "system.error", payload: { message: "Voice isn't configured (no Azure Speech key in Keychain)." } });
+          send(socket, {
+            kind: "event",
+            event: "system.error",
+            payload: { message: "Voice isn't configured (no Azure Speech key in Keychain)." },
+          });
           return;
         }
         stopVoiceSession();
-        const session = voice.stt.startSession({
+        const activeVoice = voice;
+        const session = activeVoice.stt.startSession({
           onTranscript: (event) => {
-            send(socket, { kind: "event", event: event.isFinal ? "speech.final" : "speech.partial", payload: { transcript: event.text } });
+            send(socket, {
+              kind: "event",
+              event: event.isFinal ? "speech.final" : "speech.partial",
+              payload: { transcript: event.text, language: event.language },
+            });
             if (!event.isFinal || !event.text.trim()) return;
 
-            jarvis.supervisor
-              .handleMessage(event.text)
-              .then(async (responseText) => {
-                if (!voice) return;
-                const audio = await voice.tts.synthesize(responseText, "en-US");
-                const state = voiceStates.get(socket);
-                if (state) state.speaking = true;
-                if (socket.readyState === socket.OPEN) socket.send(Buffer.from(audio));
-              })
-              .catch((error: unknown) => {
-                send(socket, { kind: "event", event: "system.error", payload: { message: error instanceof Error ? error.message : String(error) } });
+            const speaker = startSpeaking(socket, event.language);
+
+            void handleUtterance(event.text, speaker ? (chunk) => speaker.push(chunk) : undefined).catch((error: unknown) => {
+              send(socket, {
+                kind: "event",
+                event: "system.error",
+                payload: { message: error instanceof Error ? error.message : String(error) },
               });
+            });
           },
-          onSpeechStart: () => {
-            // Barge-in (PLAN.md §16): the user started talking while Jarvis's
-            // response audio might still be playing — tell the client to stop.
+          onSpeechStart: (partial) => {
+            // Barge-in: the user started talking over the reply. Stop client playback and
+            // abandon the in-flight turn rather than letting it keep generating unheard.
+            // Gated on the hypothesis looking like speech, because cancelling discards the
+            // whole rest of the answer — a stray blip would silence everything after it.
+            if (!isDeliberateInterruption(partial)) return;
             const state = voiceStates.get(socket);
             if (state?.speaking) {
               state.speaking = false;
+              // Drop anything still queued for synthesis as well as what's already playing,
+              // otherwise the rest of the abandoned reply keeps arriving after the barge-in.
+              state.speaker?.cancel();
               send(socket, { kind: "voice.interrupt" });
+              void jarvis.brain.interrupt();
             }
           },
-          onError: (message2) => send(socket, { kind: "event", event: "system.error", payload: { message: message2 } }),
+          onError: (message2) =>
+            send(socket, { kind: "event", event: "system.error", payload: { message: message2 } }),
         });
         voiceStates.set(socket, { session, speaking: false });
       } else if (message.kind === "voice.stop") {
@@ -219,6 +335,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   return {
     jarvis,
     port,
+    token,
     async close() {
       for (const client of clients) client.close();
       await new Promise<void>((resolve, reject) => wss.close((err) => (err ? reject(err) : resolve())));

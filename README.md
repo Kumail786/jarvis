@@ -13,9 +13,19 @@ README is the practical "how do I run it" companion.
 
 Phases 0–4 are built and verified against real usage (not just written). Phase 5
 (hardening/docs/scheduling) is in progress. See [`PLAN.md` §7](./PLAN.md#7-phased-roadmap)
-for the authoritative, up-to-date phase breakdown, including known gaps (voice is
-single-language; the packaged `.app` runs on the machine it was built on, not yet a portable
-installer for other machines).
+for the authoritative phase breakdown.
+
+The reasoning loop was rewritten on top of the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)
+— see [ADR 0002](./docs/adr/0002-agent-sdk-as-the-brain.md). Jarvis no longer runs its own
+plan/act loop; it hands its capabilities to the SDK as an in-process MCP server and lets the
+agent harness drive. That fixed three things the hand-rolled loop couldn't do: conversations
+now survive across turns, replies stream sentence-by-sentence into speech, and every tool
+call — built-in, MCP, or Jarvis capability — passes through one permission callback with no
+path around it.
+
+Voice is bilingual English/Urdu with live language identification, verified audio-in to
+audio-out. Remaining known gap: the packaged `.app` runs on the machine it was built on, not
+yet a portable installer.
 
 ## Requirements
 
@@ -87,29 +97,64 @@ packages/
   core/          shared types (Task, Capability, RiskLevel, ...)
   events/        typed EventBus + the JarvisEventMap event catalog
   capabilities/  CapabilityRegistry — how Jarvis discovers/validates/executes everything
-  permissions/   PermissionGateway — the 4-tier risk/approval system
+  permissions/   ApprovalPrompter interface + persistent allow rules
   tasks/         task lifecycle, SQLite persistence, restart/orphan recovery
+  actuators/     tier-1 macOS actions: AppleScript, Shortcuts, URL schemes, media control
   computer/      macOS automation (Peekaboo-backed): apps, windows, input, screenshots
   browser/       Playwright-backed browser control (isolated profile, not your real Chrome)
-  claude/        Claude Code CLI integration — both the locked-down reasoning calls and the
-                 full-tools delegate-a-task capability
-  mcp/           MCP server registry/connections
-  agents/        Supervisor (the brain) + Worker (scoped specialist loop) + AgentRuntime
+  claude/        Claude Code delegation for long-running coding work
+  agents/        the Brain (Agent SDK session), fast-path router, permission policy
   memory/        semantic + episodic memory (SQLite + FTS5)
-  skills/        teachable, reusable procedures
-  integrations/  external service capabilities
+  skills/        teachable, reusable procedures (data the agent reads and follows)
   voice/         Azure Speech STT/TTS providers
   shared/        logging, common types
 ```
 
+### How a request is handled
+
+Capabilities are arranged as a ladder, and the agent is told to take the fastest rung that
+works. "Play something" should be one scripted call, not a screenshot-and-click loop —
+a GUI agent step costs seconds, an AppleScript call costs milliseconds.
+
+1. **Fast path** (`packages/agents/router.ts`) — direct imperatives like "pause", "volume up",
+   "play X" dispatch straight to a capability in ~200ms with no model round-trip. A miss is
+   free; it falls through to the agent.
+2. **Tier-1 actuators** — AppleScript, Shortcuts, URL schemes. Sub-second.
+3. **APIs and MCP** — Linear, Slack, GitHub, calendar, whatever the agent is connected to.
+4. **Browser** — Playwright, for sites with no API.
+5. **GUI automation** — screenshots, clicking, typing. Last resort.
+
 ## Security model
 
-Every capability call is evaluated by the `PermissionGateway` against a risk tier before it
-runs — `read_safe` and `local_modification` auto-allow, `external_consequential` and
-`dangerous` require your explicit approval (and `dangerous` never persists a standing "always
-allow" rule — it asks fresh every time). Secrets (e.g. the Azure Speech key) are read from the
-macOS Keychain at call time only and are never logged. See
-[`PLAN.md` §6](./PLAN.md#6-security-model-summary) for the full model.
+Every tool call — a Jarvis capability, one of the agent's built-in tools, or anything from a
+connected MCP server — passes through a single permission callback
+(`packages/agents/policy.ts`). `read_safe` and `local_modification` run automatically;
+`external_consequential` and `dangerous` ask, and `dangerous` never persists a standing
+"always allow".
+
+Two things are classified per call rather than per tool, because the tool name alone doesn't
+tell you the risk:
+
+- **`Bash`** is judged by its command against a read-only allowlist. Shell composition
+  (`;`, `&&`, `|`, backticks, `$(...)`) is rejected before the command head is matched, so
+  `ls` is automatic but `ls; rm -rf ~` is not.
+- **`claude.run_task`** is `dangerous` when it asks for `bypassPermissions`, since that mode
+  gives the spawned Claude Code its full tool set and every MCP server on your account —
+  the one call that could otherwise escape this file.
+
+The daemon socket requires a shared secret, generated on first start at
+`~/.jarvis/daemon-token` (mode 0600) and bound to loopback. This matters more than it looks:
+WebSockets are not subject to the same-origin policy, so an unauthenticated localhost port is
+reachable from any web page you happen to visit.
+
+Secrets (e.g. the Azure Speech key) are read from the macOS Keychain at call time only and are
+never logged.
+
+**Known residual risk, accepted deliberately:** launching apps (`mac.app.launch`) and GUI
+input (`mac.input.type`, `mac.input.click`) are auto-approved so the assistant can act without
+constant interruption. A prompt-injected agent could therefore drive the UI without asking.
+The mitigation in place is capability partitioning — the `researcher` subagent that reads
+untrusted web content has read-only tools and cannot execute, write, or message anyone.
 
 ## Contributing / development
 

@@ -48,5 +48,19 @@ export function createMemoryCapabilities(store: MemoryStore): Capability[] {
       outputSchema: z.boolean(),
       execute: ({ id }) => Promise.resolve(store.forget(id)),
     }),
+    capability({
+      id: "memory.clear",
+      name: "Clear memory",
+      description:
+        'Permanently deletes everything remembered about the user, or everything of one type. Use only when the user explicitly asks to wipe memory ("forget everything", "clear your memory"). Cannot be undone. To remove a single item use memory.forget instead.',
+      provider: "memory",
+      // Unrecoverable and easy to ask for by accident, so it always confirms.
+      riskLevel: "dangerous",
+      inputSchema: z.object({
+        type: z.enum(MEMORY_TYPES).optional().describe("Limit the wipe to one kind of memory; omit to clear all"),
+      }),
+      outputSchema: z.object({ removed: z.number() }),
+      execute: ({ type }) => Promise.resolve({ removed: store.clear(type) }),
+    }),
   ];
 }

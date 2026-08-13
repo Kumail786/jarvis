@@ -55,8 +55,24 @@ fn ensure_daemon_running() {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Reads the daemon's shared secret so the webview can authenticate its WebSocket.
+///
+/// The token is deliberately not embedded in the frontend bundle or passed on a URL the
+/// page could leak — the webview asks for it at runtime, and only this app can read the
+/// 0600 file. Returns an error while the daemon is still starting and has yet to write it,
+/// which the frontend retries.
+#[tauri::command]
+fn daemon_token() -> Result<String, String> {
+  let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+  let path = std::path::Path::new(&home).join(".jarvis").join("daemon-token");
+  std::fs::read_to_string(&path)
+    .map(|token| token.trim().to_string())
+    .map_err(|error| format!("Could not read {}: {error}", path.display()))
+}
+
 pub fn run() {
   tauri::Builder::default()
+    .invoke_handler(tauri::generate_handler![daemon_token])
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

@@ -135,6 +135,32 @@ export class MemoryStore {
     return result.changes > 0;
   }
 
+  /**
+   * Deletes everything, or everything of one type. Returns how many records went.
+   *
+   * The FTS index is a separate table, so both have to be cleared together — dropping
+   * only `memory` would leave orphaned rows that still match a search and then resolve
+   * to nothing on the join.
+   */
+  clear(type?: MemoryType): number {
+    const clearAll = this.db.transaction((memoryType?: MemoryType) => {
+      if (memoryType) {
+        const ids = this.db.prepare(`SELECT id FROM memory WHERE type = ?`).all(memoryType) as Array<{ id: string }>;
+        const removeFts = this.db.prepare(`DELETE FROM memory_fts WHERE id = ?`);
+        for (const { id } of ids) removeFts.run(id);
+        return this.db.prepare(`DELETE FROM memory WHERE type = ?`).run(memoryType).changes;
+      }
+      this.db.prepare(`DELETE FROM memory_fts`).run();
+      return this.db.prepare(`DELETE FROM memory`).run().changes;
+    });
+    return clearAll(type);
+  }
+
+  count(): number {
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM memory`).get() as { n: number };
+    return row.n;
+  }
+
   close(): void {
     this.db.close();
   }

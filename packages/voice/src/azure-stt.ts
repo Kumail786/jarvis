@@ -2,23 +2,32 @@ import {
   AudioConfig,
   AudioInputStream,
   AudioStreamFormat,
+  AutoDetectSourceLanguageConfig,
+  AutoDetectSourceLanguageResult,
+  PropertyId,
   ResultReason,
   SpeechConfig,
   SpeechRecognizer,
+  type SpeechRecognitionResult,
 } from "microsoft-cognitiveservices-speech-sdk";
 import type { Logger } from "@jarvis/shared";
 import type { SpeechToTextSession, STTProvider } from "./types.js";
 
 /**
- * English + Urdu (Pakistan) were meant to run as live auto-detected candidates
- * (PLAN.md §16), but real testing against the live Azure resource proved
- * continuous language ID between en-US and ur-PK isn't accepted on this
- * tier/region — every session gets rejected with "Invalid 'language' query
- * parameter" (websocket error 1007) before any audio is even sent. A single
- * fixed recognition language works fine, so that's the honest fallback until
- * that's resolved (e.g. a paid tier, or a different LID candidate set).
+ * Live language identification across English and Urdu.
+ *
+ * An earlier attempt concluded that this Azure tier rejects multi-language auto-detect.
+ * That was a misdiagnosis: the blocker was the locale itself. `ur-PK` is a valid *speech
+ * synthesis* locale but is not a recognition locale, so including it made the service
+ * reject the whole candidate set with "Invalid 'language' query parameter" — which read
+ * like a tier limitation. `ur-IN` is the recognition locale for Urdu, and with it
+ * continuous language identification works on this exact resource, verified end to end:
+ * Urdu speech comes back in Urdu script, English speech comes back in English.
+ *
+ * Continuous (rather than at-start) identification is what allows switching language
+ * mid-conversation, which is the normal case for a bilingual speaker.
  */
-const DEFAULT_RECOGNITION_LANGUAGE = "en-US";
+export const RECOGNITION_LANGUAGES = ["en-US", "ur-IN"] as const;
 
 export class AzureSTTProvider implements STTProvider {
   constructor(
@@ -29,19 +38,31 @@ export class AzureSTTProvider implements STTProvider {
 
   startSession(handlers: {
     onTranscript: (event: { text: string; isFinal: boolean; language?: string }) => void;
-    onSpeechStart: () => void;
+    onSpeechStart: (partialTranscript: string) => void;
     onError: (message: string) => void;
   }): SpeechToTextSession {
     const speechConfig = SpeechConfig.fromSubscription(this.key, this.region);
-    speechConfig.speechRecognitionLanguage = DEFAULT_RECOGNITION_LANGUAGE;
+    speechConfig.setProperty(PropertyId.SpeechServiceConnection_LanguageIdMode, "Continuous");
+
+    const autoDetect = AutoDetectSourceLanguageConfig.fromLanguages([...RECOGNITION_LANGUAGES]);
     const format = AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
     const pushStream = AudioInputStream.createPushStream(format);
     const audioConfig = AudioConfig.fromStreamInput(pushStream);
-    const recognizer = new SpeechRecognizer(speechConfig, audioConfig);
+    const recognizer = SpeechRecognizer.FromConfig(speechConfig, autoDetect, audioConfig);
+
+    const detectedLanguage = (result: SpeechRecognitionResult): string | undefined => {
+      try {
+        return AutoDetectSourceLanguageResult.fromResult(result).language || undefined;
+      } catch {
+        // Identification metadata is absent on some results (e.g. very short utterances);
+        // the transcript is still usable, so fall back to "unknown language" rather than failing.
+        return undefined;
+      }
+    };
 
     recognizer.recognizing = (_sender, event) => {
       if (event.result.reason === ResultReason.RecognizingSpeech) {
-        handlers.onSpeechStart();
+        handlers.onSpeechStart(event.result.text ?? "");
         if (event.result.text) {
           handlers.onTranscript({ text: event.result.text, isFinal: false });
         }
@@ -49,7 +70,12 @@ export class AzureSTTProvider implements STTProvider {
     };
     recognizer.recognized = (_sender, event) => {
       if (event.result.reason === ResultReason.RecognizedSpeech && event.result.text) {
-        handlers.onTranscript({ text: event.result.text, isFinal: true });
+        const language = detectedLanguage(event.result);
+        handlers.onTranscript({
+          text: event.result.text,
+          isFinal: true,
+          ...(language ? { language } : {}),
+        });
       }
     };
     recognizer.canceled = (_sender, event) => {
@@ -58,7 +84,7 @@ export class AzureSTTProvider implements STTProvider {
     };
 
     recognizer.startContinuousRecognitionAsync(
-      () => this.logger.debug("Azure STT session started"),
+      () => this.logger.debug("Azure STT session started", { languages: RECOGNITION_LANGUAGES.join(",") }),
       (error) => handlers.onError(error),
     );
 
@@ -66,7 +92,7 @@ export class AzureSTTProvider implements STTProvider {
       pushAudio: (chunk) => pushStream.write(chunk),
       stop: () =>
         new Promise<void>((resolve) => {
-          const finish = () => {
+          const finish = (): void => {
             recognizer.close();
             pushStream.close();
             resolve();
