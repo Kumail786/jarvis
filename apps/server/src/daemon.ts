@@ -170,6 +170,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     return speaker;
   };
 
+  /**
+   * Pushes a spoken chunk to whichever speaker is live for this socket *now*, rather than
+   * the one that existed when the turn started.
+   *
+   * Utterances that arrive close together are merged by the agent into a single answer, but
+   * each one had already installed its own speaker and cancelled the previous. Capturing the
+   * speaker meant the merged reply streamed into a cancelled one and was dropped in silence —
+   * which looked like TTS randomly not working, with no interruption involved.
+   */
+  const speakTo = (socket: WebSocket) => (chunk: string): void => {
+    voiceStates.get(socket)?.speaker?.push(chunk);
+  };
+
   const wss = new WebSocketServer({
     port,
     host: "127.0.0.1",
@@ -237,8 +250,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         // Speak the reply when a voice session is open, whatever the input was. Typing a
         // follow-up mid-conversation shouldn't silently drop you out of a spoken exchange;
         // with no voice session running this stays undefined and the reply is text-only.
-        const speaker = voiceStates.has(socket) ? startSpeaking(socket, undefined) : undefined;
-        void handleUtterance(message.text, speaker ? (chunk) => speaker.push(chunk) : undefined).catch(
+        const speaking = voiceStates.has(socket) ? startSpeaking(socket, undefined) : undefined;
+        void handleUtterance(message.text, speaking ? speakTo(socket) : undefined).catch(
           (error: unknown) => {
             broadcast({
               kind: "event",
@@ -288,9 +301,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
             });
             if (!event.isFinal || !event.text.trim()) return;
 
-            const speaker = startSpeaking(socket, event.language);
+            const speaking = startSpeaking(socket, event.language);
 
-            void handleUtterance(event.text, speaker ? (chunk) => speaker.push(chunk) : undefined).catch((error: unknown) => {
+            void handleUtterance(event.text, speaking ? speakTo(socket) : undefined).catch((error: unknown) => {
               send(socket, {
                 kind: "event",
                 event: "system.error",
