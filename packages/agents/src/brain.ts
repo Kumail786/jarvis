@@ -82,6 +82,8 @@ function cuaDriverServer(): Record<string, McpServerConfig> {
 
 interface PendingTurn {
   taskId: string;
+  /** Kept so the turn can be replayed if the session has to be rebuilt underneath it. */
+  userMessage: string;
   chunker: SentenceChunker;
   text: string[];
   resolve: (value: string) => void;
@@ -243,11 +245,55 @@ export class Brain {
     this.stream = query({ prompt: queue, options: this.buildOptions() });
     this.pump = this.consume(this.stream).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      this.deps.logger.error("Agent stream failed", { error: message });
-      this.failAllTurns(new Error(message));
       this.stream = undefined;
       this.queue = undefined;
+
+      // A remembered conversation can be gone — pruned, or belonging to a different
+      // project directory. Resuming a dead id fails the whole stream, and because the id
+      // is on disk the next attempt would resume it again and fail identically forever.
+      // Drop it and come back up on a fresh conversation instead of bricking the agent.
+      if (this.restoreSession() && /no conversation found|session id/i.test(message)) {
+        this.recoverFromDeadSession();
+        return;
+      }
+
+      this.deps.logger.error("Agent stream failed", { error: message });
+      this.failAllTurns(new Error(message));
     });
+  }
+
+  /**
+   * Rebuild the session after the remembered conversation turns out to be gone.
+   *
+   * The SDK signals this two ways — an error result, then a stream failure — so both
+   * funnel here. Pending turns are replayed onto the new session rather than failed,
+   * because the user had no part in causing the recovery and should not have to repeat
+   * themselves for it.
+   */
+  private recoverFromDeadSession(): void {
+    this.deps.logger.warn("Stored conversation no longer exists; starting a fresh one");
+    this.forgetSession();
+
+    const replay = this.turns.splice(0, this.turns.length);
+    this.stream = undefined;
+    this.queue = undefined;
+    this.ensureStarted();
+
+    for (const turn of replay) {
+      turn.chunker.reset();
+      turn.text.length = 0;
+      this.turns.push(turn);
+      this.pushUserMessage(turn.userMessage);
+    }
+  }
+
+  private isDeadSessionSignal(message: unknown): boolean {
+    if (!this.restoreSession()) return false;
+    try {
+      return /no conversation found/i.test(JSON.stringify(message));
+    } catch {
+      return false;
+    }
   }
 
   private failAllTurns(error: Error): void {
@@ -262,6 +308,9 @@ export class Brain {
     const { events, tasks, logger } = this.deps;
 
     for await (const message of stream as AsyncIterable<SDKMessage>) {
+      // The session may have been rebuilt underneath this loop; if so it is reading a
+      // dead stream and must not touch turns that now belong to the replacement.
+      if (this.stream !== undefined && this.stream !== stream) return;
       const current = this.turns[0];
 
       switch (message.type) {
@@ -303,6 +352,10 @@ export class Brain {
         }
 
         case "result": {
+          if (this.isDeadSessionSignal(message)) {
+            this.recoverFromDeadSession();
+            return;
+          }
           if (this.turns.length === 0) break;
 
           // One result can answer several sends: utterances that arrive close together are
@@ -361,6 +414,7 @@ export class Brain {
     const result = new Promise<string>((resolve, reject) => {
       this.turns.push({
         taskId: task.id,
+        userMessage,
         text: [],
         chunker: new SentenceChunker((chunk) => options.onSpeech?.(chunk)),
         resolve,
@@ -368,12 +422,7 @@ export class Brain {
       });
     });
 
-    this.queue?.push({
-      type: "user",
-      message: { role: "user", content: userMessage },
-      parent_tool_use_id: null,
-      session_id: this.sessionId ?? "",
-    } as SDKUserMessage);
+    this.pushUserMessage(userMessage);
 
     return result;
   }
@@ -398,6 +447,15 @@ export class Brain {
       });
       return [];
     }
+  }
+
+  private pushUserMessage(userMessage: string): void {
+    this.queue?.push({
+      type: "user",
+      message: { role: "user", content: userMessage },
+      parent_tool_use_id: null,
+      session_id: this.sessionId ?? "",
+    } as SDKUserMessage);
   }
 
   /** Barge-in: stops the current turn where it stands so the user can talk over Jarvis. */
