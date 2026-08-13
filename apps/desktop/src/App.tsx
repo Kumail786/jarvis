@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useJarvisConnection } from "./lib/useJarvisConnection.js";
+import type { ActivityEntry, JarvisPhase } from "./lib/types.js";
 import { StatusHeader } from "./components/StatusHeader.js";
-import { ConversationFeed } from "./components/ConversationFeed.js";
-import { TasksPanel } from "./components/TasksPanel.js";
+import { AmbientStage } from "./components/AmbientStage.js";
 import { ApprovalsPanel } from "./components/ApprovalsPanel.js";
-import { SystemPanel } from "./components/SystemPanel.js";
+import { DetailDrawer } from "./components/DetailDrawer.js";
 
 const DAEMON_PORT = 4317;
+
+/** How long a fresh reply keeps the orb in its outward "speaking" state. */
+const RESPONDING_MS = 4500;
 
 /**
  * The daemon writes its token on first start, which may be after this window appears
@@ -41,47 +44,93 @@ function useDaemonUrl(): string {
   return url;
 }
 
+function lastResponseId(activity: ActivityEntry[]): string | null {
+  for (let index = activity.length - 1; index >= 0; index -= 1) {
+    const entry = activity[index];
+    if (entry?.kind === "response") return entry.id;
+  }
+  return null;
+}
+
+/**
+ * "Responding" as a display state, derived rather than stored.
+ *
+ * The daemon reports a reply and drops straight back to `waiting`, but a reply is spoken
+ * aloud over several seconds — the orb should still look like it is talking. Derived here
+ * so the connection hook's state machine stays exactly as it is (and as its tests expect).
+ */
+function useDisplayPhase(phase: JarvisPhase, activity: ActivityEntry[]): JarvisPhase {
+  const responseId = lastResponseId(activity);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!responseId) return;
+    setSpeakingId(responseId);
+    const timer = setTimeout(() => setSpeakingId(null), RESPONDING_MS);
+    return () => clearTimeout(timer);
+  }, [responseId]);
+
+  return phase === "waiting" && speakingId !== null && speakingId === responseId ? "responding" : phase;
+}
+
 export function App() {
   const jarvis = useJarvisConnection(useDaemonUrl());
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
   const tasks = Object.values(jarvis.tasks);
   const pendingApprovals = Object.values(jarvis.pendingApprovals);
+  const disabled = jarvis.connectionStatus !== "connected";
+  const displayPhase = useDisplayPhase(jarvis.phase, jarvis.activity);
+
+  const toggleVoice = useCallback(() => {
+    if (jarvis.voiceActive) jarvis.stopVoice();
+    else void jarvis.startVoice();
+  }, [jarvis]);
+
+  const closeDetails = useCallback(() => setDetailsOpen(false), []);
 
   return (
-    <div className="app">
+    <div className="app" data-phase={displayPhase}>
       <StatusHeader
-        phase={jarvis.phase}
         connectionStatus={jarvis.connectionStatus}
-        capabilityCount={jarvis.capabilities.length}
-        onNewConversation={jarvis.resetSession}
+        detailsOpen={detailsOpen}
+        onToggleDetails={() => setDetailsOpen((open) => !open)}
       />
+
       <main className="app-body">
-        <aside className="column column-left">
-          <SystemPanel
-            capabilities={jarvis.capabilities}
-            mcpServers={jarvis.mcpServers}
-            voice={jarvis.voice}
-          />
-        </aside>
+        <AmbientStage
+          phase={displayPhase}
+          voiceActive={jarvis.voiceActive}
+          liveTranscript={jarvis.liveTranscript}
+          activity={jarvis.activity}
+          disabled={disabled}
+          onToggleVoice={toggleVoice}
+          onNewConversation={jarvis.resetSession}
+        />
 
-        <section className="column column-center">
-          <ConversationFeed
-            activity={jarvis.activity}
-            onSend={jarvis.sendMessage}
-            disabled={jarvis.connectionStatus !== "connected"}
-            liveTranscript={jarvis.liveTranscript}
-            voiceActive={jarvis.voiceActive}
-            onToggleVoice={() => {
-              if (jarvis.voiceActive) jarvis.stopVoice();
-              else void jarvis.startVoice();
-            }}
-          />
-        </section>
-
-        <aside className="column column-right">
-          <ApprovalsPanel requests={pendingApprovals} onRespond={jarvis.respondApproval} />
-          <TasksPanel tasks={tasks} />
-        </aside>
+        {/* Approvals block real work, so they surface over the ambient view rather than
+            waiting behind the drawer for someone to go looking. A region rather than a
+            dialog: announced and in normal tab order, but it never traps focus. */}
+        {pendingApprovals.length > 0 && (
+          <div className="approval-dock" role="region" aria-label="Approval needed" aria-live="assertive">
+            <ApprovalsPanel requests={pendingApprovals} onRespond={jarvis.respondApproval} />
+          </div>
+        )}
       </main>
+
+      <DetailDrawer
+        open={detailsOpen}
+        onClose={closeDetails}
+        activity={jarvis.activity}
+        tasks={tasks}
+        capabilities={jarvis.capabilities}
+        mcpServers={jarvis.mcpServers}
+        voice={jarvis.voice}
+        voiceActive={jarvis.voiceActive}
+        disabled={disabled}
+        onSend={jarvis.sendMessage}
+        onToggleVoice={toggleVoice}
+      />
     </div>
   );
 }

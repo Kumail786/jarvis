@@ -1,46 +1,42 @@
-import type { JarvisPhase } from "../lib/types.js";
-
-const PHASE_LABEL: Record<JarvisPhase, string> = {
-  waiting: "Waiting",
-  thinking: "Thinking",
-  acting: "Acting",
-  responding: "Responding",
+const CONNECTION_LABEL: Record<string, string> = {
+  connecting: "Connecting",
+  connected: "Connected",
+  disconnected: "Offline",
 };
 
+/**
+ * The only chrome the ambient view has: who this is, whether it is connected, and the one
+ * control that opens everything else. The conversation controls live on the stage itself.
+ */
 export function StatusHeader({
-  phase,
   connectionStatus,
-  capabilityCount,
-  onNewConversation,
+  detailsOpen,
+  onToggleDetails,
 }: {
-  phase: JarvisPhase;
   connectionStatus: "connecting" | "connected" | "disconnected";
-  capabilityCount: number;
-  onNewConversation: () => void;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
 }) {
   return (
     <header className="header">
       <div className="header-brand">
-        <span className="header-mark" aria-hidden="true" />
+        <span className={`header-mark connection-${connectionStatus}`} aria-hidden="true" />
         <span className="header-title">Jarvis</span>
       </div>
-      <div className={`phase-indicator phase-${phase}`}>
-        <span className="phase-dot" aria-hidden="true" />
-        {PHASE_LABEL[phase]}
-      </div>
+
       <div className="header-meta">
+        <span className="header-stat" role="status">
+          {CONNECTION_LABEL[connectionStatus] ?? connectionStatus}
+        </span>
         <button
           type="button"
-          className="header-button"
-          onClick={onNewConversation}
-          disabled={connectionStatus !== "connected"}
-          title="Start a new conversation. Saved memory is kept — ask Jarvis to clear that."
+          className={`header-button${detailsOpen ? " header-button-on" : ""}`}
+          onClick={onToggleDetails}
+          aria-expanded={detailsOpen}
+          aria-label={detailsOpen ? "Hide details" : "Show details"}
         >
-          New conversation
+          Details
         </button>
-        <span className="header-stat">{capabilityCount} capabilities</span>
-        <span className={`connection-dot connection-${connectionStatus}`} aria-hidden="true" />
-        <span className="header-stat">{connectionStatus}</span>
       </div>
     </header>
   );
