@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/agents" },
+    { "path": "../../packages/browser" },
+    { "path": "../../packages/capabilities" },
+    { "path": "../../packages/claude" },
+    { "path": "../../packages/computer" },
+    { "path": "../../packages/core" },
+    { "path": "../../packages/events" },
+    { "path": "../../packages/mcp" },
+    { "path": "../../packages/memory" },
+    { "path": "../../packages/permissions" },
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/skills" },
+    { "path": "../../packages/tasks" },
+    { "path": "../../packages/voice" }
+  ]
+}
