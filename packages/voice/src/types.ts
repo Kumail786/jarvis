@@ -15,6 +15,7 @@ export interface STTProvider {
     onTranscript: (event: TranscriptEvent) => void;
     onSpeechStart: (partialTranscript: string) => void;
     onError: (message: string) => void;
+    phrases?: readonly string[];
   }): SpeechToTextSession;
 }
 

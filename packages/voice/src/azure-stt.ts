@@ -4,6 +4,7 @@ import {
   AudioStreamFormat,
   AutoDetectSourceLanguageConfig,
   AutoDetectSourceLanguageResult,
+  PhraseListGrammar,
   PropertyId,
   ResultReason,
   SpeechConfig,
@@ -40,6 +41,14 @@ export class AzureSTTProvider implements STTProvider {
     onTranscript: (event: { text: string; isFinal: boolean; language?: string }) => void;
     onSpeechStart: (partialTranscript: string) => void;
     onError: (message: string) => void;
+    /**
+     * Domain words to bias recognition toward — project names, ticket prefixes, people.
+     *
+     * Recognition of an unfamiliar term degrades badly in a second language: "BFL-1318"
+     * came back as "ف ل ون تری انے آٹھ". Biasing costs nothing at runtime and fixes the
+     * problem at the source, which is better than correcting the transcript afterwards.
+     */
+    phrases?: readonly string[];
   }): SpeechToTextSession {
     const speechConfig = SpeechConfig.fromSubscription(this.key, this.region);
     speechConfig.setProperty(PropertyId.SpeechServiceConnection_LanguageIdMode, "Continuous");
@@ -59,6 +68,12 @@ export class AzureSTTProvider implements STTProvider {
         return undefined;
       }
     };
+
+    if (handlers.phrases?.length) {
+      const grammar = PhraseListGrammar.fromRecognizer(recognizer);
+      for (const phrase of handlers.phrases) grammar.addPhrase(phrase);
+      this.logger.debug(`Biasing recognition toward ${handlers.phrases.length} phrases`);
+    }
 
     recognizer.recognizing = (_sender, event) => {
       if (event.result.reason === ResultReason.RecognizingSpeech) {

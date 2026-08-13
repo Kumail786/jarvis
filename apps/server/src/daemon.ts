@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { JarvisEventName } from "@jarvis/events";
-import { matchFastPath } from "@jarvis/agents";
+import { matchFastPath, DEFAULT_GLOSSARY, TranscriptRepairer } from "@jarvis/agents";
 import type { SpeechToTextSession, VoiceProviders } from "@jarvis/voice";
 import { createAzureVoiceProviders } from "@jarvis/voice";
 import { createLogger } from "@jarvis/shared";
@@ -49,13 +49,19 @@ export interface DaemonOptions extends Omit<CreateJarvisOptions, "prompter"> {
   port?: number;
 }
 
-function loadAzureRegion(dataDir: string): string | undefined {
+interface VoiceConfig {
+  azureRegion?: string;
+  /** Experimental: run spoken transcripts through a model before the agent sees them. */
+  repairTranscripts?: boolean;
+}
+
+function loadVoiceConfig(dataDir: string): VoiceConfig {
   const path = join(dataDir, "voice.json");
-  if (!existsSync(path)) return undefined;
+  if (!existsSync(path)) return {};
   try {
-    return (JSON.parse(readFileSync(path, "utf8")) as { azureRegion?: string }).azureRegion;
+    return JSON.parse(readFileSync(path, "utf8")) as VoiceConfig;
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -100,7 +106,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   }
 
   let voice: VoiceProviders | undefined;
-  const azureRegion = loadAzureRegion(dataDir);
+  const azureRegion = loadVoiceConfig(dataDir).azureRegion;
   if (azureRegion) {
     try {
       voice = await createAzureVoiceProviders(azureRegion, createLogger("voice"));
@@ -110,6 +116,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     }
   }
   const voiceStates = new WeakMap<WebSocket, ClientVoiceState>();
+
+  // Cleans up mangled speech before the agent sees it. English recognition is good enough
+  // to leave alone; the second language is where technical terms fall apart.
+  // Off unless ~/.jarvis/voice.json sets "repairTranscripts": true — see TranscriptRepairer
+  // for the measurements behind that default.
+  const repairer =
+    voice && loadVoiceConfig(dataDir).repairTranscripts
+      ? new TranscriptRepairer({ logger: createLogger("transcript") })
+      : undefined;
+  const needsRepair = (language: string | undefined): boolean => Boolean(language) && !language!.startsWith("en");
 
   /**
    * One utterance, whether typed or spoken. Returns the reply text; `onSpeech` receives
@@ -302,8 +318,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
             if (!event.isFinal || !event.text.trim()) return;
 
             const speaking = startSpeaking(socket, event.language);
+            const spoken = event.text;
 
-            void handleUtterance(event.text, speaking ? speakTo(socket) : undefined).catch((error: unknown) => {
+            const dispatch = async (): Promise<string> => {
+              const text =
+                repairer && needsRepair(event.language) ? await repairer.repair(spoken) : spoken;
+              return handleUtterance(text, speaking ? speakTo(socket) : undefined);
+            };
+
+            void dispatch().catch((error: unknown) => {
               send(socket, {
                 kind: "event",
                 event: "system.error",
@@ -329,6 +352,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
           },
           onError: (message2) =>
             send(socket, { kind: "event", event: "system.error", payload: { message: message2 } }),
+          phrases: DEFAULT_GLOSSARY,
         });
         voiceStates.set(socket, { session, speaking: false });
       } else if (message.kind === "voice.stop") {
@@ -351,6 +375,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     token,
     async close() {
       for (const client of clients) client.close();
+      repairer?.stop();
       await new Promise<void>((resolve, reject) => wss.close((err) => (err ? reject(err) : resolve())));
       await jarvis.shutdown();
     },

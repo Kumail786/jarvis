@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { query, type AgentDefinition, type McpServerConfig, type McpServerStatus, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type AgentDefinition, type McpServerConfig, type McpServerStatus, type Options, type Query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CapabilityRegistry } from "@jarvis/capabilities";
 import type { EventBus } from "@jarvis/events";
 import type { ApprovalPrompter, PermissionRuleStore } from "@jarvis/permissions";
@@ -9,6 +9,7 @@ import type { TaskManager } from "@jarvis/tasks";
 import type { Logger } from "@jarvis/shared";
 import { createCapabilityTools } from "./capability-tools.js";
 import { createPermissionPolicy } from "./policy.js";
+import { MessageQueue, userMessage } from "./message-queue.js";
 import { SentenceChunker } from "./sentence-chunker.js";
 
 const VOICE_SYSTEM_PROMPT = `You are Jarvis, a general-purpose operator running on Kumail's Mac. You are spoken to and you speak back, so everything you say is heard, not read.
@@ -88,39 +89,6 @@ interface PendingTurn {
   text: string[];
   resolve: (value: string) => void;
   reject: (error: Error) => void;
-}
-
-/** Minimal pushable async iterable — the SDK consumes this as a live prompt stream. */
-class MessageQueue implements AsyncIterable<SDKUserMessage> {
-  private readonly items: SDKUserMessage[] = [];
-  private readonly waiters: Array<(result: IteratorResult<SDKUserMessage>) => void> = [];
-  private closed = false;
-
-  push(item: SDKUserMessage): void {
-    const waiter = this.waiters.shift();
-    if (waiter) waiter({ value: item, done: false });
-    else this.items.push(item);
-  }
-
-  close(): void {
-    this.closed = true;
-    let waiter = this.waiters.shift();
-    while (waiter) {
-      waiter({ value: undefined, done: true });
-      waiter = this.waiters.shift();
-    }
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
-    return {
-      next: (): Promise<IteratorResult<SDKUserMessage>> => {
-        const item = this.items.shift();
-        if (item) return Promise.resolve({ value: item, done: false });
-        if (this.closed) return Promise.resolve({ value: undefined, done: true });
-        return new Promise((resolve) => this.waiters.push(resolve));
-      },
-    };
-  }
 }
 
 export interface BrainDeps {
@@ -449,13 +417,8 @@ export class Brain {
     }
   }
 
-  private pushUserMessage(userMessage: string): void {
-    this.queue?.push({
-      type: "user",
-      message: { role: "user", content: userMessage },
-      parent_tool_use_id: null,
-      session_id: this.sessionId ?? "",
-    } as SDKUserMessage);
+  private pushUserMessage(text: string): void {
+    this.queue?.push(userMessage(text, this.sessionId ?? ""));
   }
 
   /** Barge-in: stops the current turn where it stands so the user can talk over Jarvis. */

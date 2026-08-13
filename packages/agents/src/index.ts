@@ -6,3 +6,5 @@ export { createPermissionPolicy, classifyTool, requiresApproval, isDestructiveSh
 export { createCapabilityTools, toolNameFor } from "./capability-tools.js";
 export type { CapabilityToolIndex, CapabilityToolEntry } from "./capability-tools.js";
 export { SentenceChunker } from "./sentence-chunker.js";
+export { TranscriptRepairer, DEFAULT_GLOSSARY, isPlausibleRepair } from "./transcript-repair.js";
+export { MessageQueue, userMessage } from "./message-queue.js";
