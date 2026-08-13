@@ -87,6 +87,7 @@ export async function createJarvis(options: CreateJarvisOptions): Promise<Jarvis
     // "Always allow" answers persist here, so a prompt answered once stays answered
     // across restarts instead of reappearing on the next call.
     rules: new PermissionRuleStore(join(dataDir, "permissions.json")),
+    dataDir,
     ...(options.model ? { model: options.model } : {}),
     cwd: options.cwd ?? homedir(),
   });

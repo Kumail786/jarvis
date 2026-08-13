@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { query, type AgentDefinition, type McpServerConfig, type McpServerStatus, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CapabilityRegistry } from "@jarvis/capabilities";
 import type { EventBus } from "@jarvis/events";
@@ -129,6 +129,8 @@ export interface BrainDeps {
   prompter: ApprovalPrompter;
   /** Standing allow rules, so answering a prompt once keeps it answered. */
   rules?: PermissionRuleStore;
+  /** Where the current conversation id is remembered, so a restart can resume it. */
+  dataDir?: string;
   model?: string;
   cwd?: string;
 }
@@ -158,10 +160,57 @@ export class Brain {
   private pump?: Promise<void>;
   private sessionId?: string;
 
+  private get sessionFile(): string | undefined {
+    return this.deps.dataDir ? join(this.deps.dataDir, "session.json") : undefined;
+  }
+
+  /**
+   * The conversation id, remembered on disk.
+   *
+   * Without this a daemon restart silently began a new conversation: follow-ups stopped
+   * resolving against anything said before, with no indication that the thread was gone.
+   * Restarts happen for ordinary reasons — a crash, an upgrade, a machine sleeping — so
+   * losing everything said so far is not an acceptable cost for any of them.
+   */
+  private rememberSession(id: string): void {
+    const file = this.sessionFile;
+    if (!file || this.sessionId === id) return;
+    this.sessionId = id;
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ sessionId: id, updatedAt: new Date().toISOString() }), "utf8");
+    } catch (error) {
+      this.deps.logger.debug("could not persist session id", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private restoreSession(): string | undefined {
+    const file = this.sessionFile;
+    if (!file || !existsSync(file)) return undefined;
+    try {
+      const id = (JSON.parse(readFileSync(file, "utf8")) as { sessionId?: string }).sessionId;
+      return id && id.trim() ? id : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private forgetSession(): void {
+    const file = this.sessionFile;
+    this.sessionId = undefined;
+    if (file && existsSync(file)) {
+      try { rmSync(file); } catch { /* best effort */ }
+    }
+  }
+
   constructor(private readonly deps: BrainDeps) {}
 
   private buildOptions(): Options {
     const { registry, logger, prompter } = this.deps;
+    const resumeId = this.restoreSession();
+    if (resumeId) logger.info(`Resuming conversation ${resumeId.slice(0, 8)}…`);
 
     const { server, index } = createCapabilityTools({
       registry,
@@ -179,6 +228,8 @@ export class Brain {
       agents: SUBAGENTS,
       includePartialMessages: true,
       permissionMode: "default",
+      // Pick the previous conversation back up if there is one, so a restart is invisible.
+      ...(resumeId ? { resume: resumeId } : {}),
       ...(this.deps.model ? { model: this.deps.model } : {}),
       ...(this.deps.cwd ? { cwd: this.deps.cwd } : {}),
       stderr: (data: string) => logger.debug("agent-sdk stderr", { data }),
@@ -216,7 +267,7 @@ export class Brain {
       switch (message.type) {
         case "system": {
           if ("session_id" in message && typeof message.session_id === "string") {
-            this.sessionId = message.session_id;
+            this.rememberSession(message.session_id);
           }
           break;
         }
@@ -365,6 +416,7 @@ export class Brain {
    */
   async reset(): Promise<void> {
     await this.stop();
+    this.forgetSession();
     this.ensureStarted();
   }
 
@@ -374,7 +426,6 @@ export class Brain {
     this.stream?.close();
     this.stream = undefined;
     this.queue = undefined;
-    this.sessionId = undefined;
     await this.pump?.catch(() => undefined);
     this.failAllTurns(new Error("Session stopped."));
   }
