@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "jarvis",
+  "productName": "Jarvis",
   "version": "0.1.0",
   "identifier": "dev.jarvis.desktop",
   "build": {

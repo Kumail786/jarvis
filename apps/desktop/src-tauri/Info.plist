@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the bundle's Info.plist by Tauri at build time.
+
+  macOS denies a TCC-protected API outright when the requesting bundle has no usage string
+  for it — there is no prompt, the call just fails. Under `tauri dev` the request is
+  attributed to the launching terminal, which already has these grants, so a missing string
+  here shows up only once the app is packaged and double-clicked.
+-->
+<plist version="1.0">
+  <dict>
+    <!-- The webview calls getUserMedia to capture speech (useJarvisConnection.ts). -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Jarvis listens for your spoken commands.</string>
+
+    <!-- Tier-1 actuators drive Music, browsers, Slack and friends over AppleScript. The
+         daemon issues these, but it is spawned by this app, so TCC holds this bundle
+         responsible for them. -->
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Jarvis controls apps like your browser, Music and Slack on your behalf.</string>
+
+    <!-- Jarvis reads and writes files in the folders you ask it to work in. -->
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Jarvis works with files you ask it to open or change.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Jarvis works with files you ask it to open or change.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Jarvis works with files you ask it to open or change.</string>
+  </dict>
+</plist>
