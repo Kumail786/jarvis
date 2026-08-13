@@ -1,17 +1,44 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
 build/
 .turbo/
 *.tsbuildinfo
+**/target/
+
+# Tauri: mobile icon sets and generated platform projects we don't ship (macOS-only)
+apps/desktop/src-tauri/icons/android/
+apps/desktop/src-tauri/icons/ios/
+apps/desktop/src-tauri/gen/
+
+# Logs
 *.log
-.DS_Store
+npm-debug.log*
+pnpm-debug.log*
+
+# Env / secrets — never commit real values, only *.example templates
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+
+# Local-first runtime data (PLAN.md §39) — tasks/memory DBs and permission rules
+# are per-machine state, not source. Real installs default to ~/.jarvis anyway;
+# this only matters if something is ever run with its data dir pointed in-repo.
 *.sqlite
 *.sqlite-journal
 *.db
+.jarvis/
+
+# Test/coverage output
 coverage/
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
 .vscode/*
 !.vscode/extensions.json
-src-tauri/target/
+.idea/

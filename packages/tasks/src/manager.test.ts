@@ -143,4 +143,30 @@ describe("TaskManager", () => {
     manager.setStatus(a.id, "completed");
     expect(manager.list({ status: "completed" }).map((t) => t.id)).toEqual([a.id]);
   });
+
+  it("recoverOrphanedTasks fails every non-terminal task and leaves terminal ones alone", () => {
+    const pending = manager.create("still pending");
+    const running = manager.create("was running");
+    manager.setStatus(running.id, "running");
+    const waitingForUser = manager.create("asked the user something");
+    manager.setStatus(waitingForUser.id, "waiting_for_user");
+    const completed = manager.create("already done");
+    manager.setStatus(completed.id, "completed");
+    const failed = manager.create("already failed");
+    manager.setError(failed.id, "some earlier error");
+    manager.setStatus(failed.id, "failed");
+
+    const orphaned = manager.recoverOrphanedTasks("Interrupted by restart");
+    expect(orphaned.map((t) => t.id).sort()).toEqual([pending.id, running.id, waitingForUser.id].sort());
+
+    expect(manager.get(pending.id)?.status).toBe("failed");
+    expect(manager.get(pending.id)?.error).toBe("Interrupted by restart");
+    expect(manager.get(running.id)?.status).toBe("failed");
+    expect(manager.get(waitingForUser.id)?.status).toBe("failed");
+
+    // Already-terminal tasks are untouched, including the original error message.
+    expect(manager.get(completed.id)?.status).toBe("completed");
+    expect(manager.get(failed.id)?.status).toBe("failed");
+    expect(manager.get(failed.id)?.error).toBe("some earlier error");
+  });
 });

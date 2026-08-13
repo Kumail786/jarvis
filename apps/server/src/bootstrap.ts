@@ -52,6 +52,15 @@ export async function createJarvis(options: CreateJarvisOptions): Promise<Jarvis
   const tasks = new TaskManager(store, events);
   const memory = new MemoryStore(join(dataDir, "memory.db"));
 
+  const orphanedTasks = tasks.recoverOrphanedTasks(
+    "Interrupted by a Jarvis restart — no process was left running to continue this task.",
+  );
+  if (orphanedTasks.length > 0) {
+    logger.warn(`Marked ${orphanedTasks.length} orphaned task(s) as failed after restart.`, {
+      taskIds: orphanedTasks.map((task) => task.id),
+    });
+  }
+
   registry.registerAll(createComputerCapabilities());
 
   const browser = new BrowserController();

@@ -20,11 +20,13 @@
     "@jarvis/core": "workspace:*",
     "@jarvis/permissions": "workspace:*",
     "@jarvis/server": "workspace:*",
-    "@jarvis/shared": "workspace:*"
+    "@jarvis/shared": "workspace:*",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
     "vitest": "^3.0.4",
-    "@types/node": "^22.10.7"
+    "@types/node": "^22.10.7",
+    "@types/ws": "^8.18.1"
   }
 }

@@ -3,6 +3,8 @@ import type { EventBus } from "@jarvis/events";
 import type { Task, TaskArtifact, TaskLogEntry, TaskStatus, ToolCallRecord } from "@jarvis/core";
 import { TaskStore } from "./store.js";
 
+const TERMINAL_STATUSES: readonly TaskStatus[] = ["completed", "failed", "cancelled"];
+
 /**
  * Task lifecycle + persistence + events, all in one place (PLAN.md §12). Every
  * significant thing Jarvis does becomes a Task here — the Supervisor drives status
@@ -113,5 +115,21 @@ export class TaskManager {
     task.artifacts.push({ ...artifact, id: randomUUID(), createdAt: new Date().toISOString() });
     this.store.save(task);
     return task;
+  }
+
+  /**
+   * Called once at process startup (PLAN.md known limitation: background agents have
+   * no durable owner across a daemon restart). Any task still in a non-terminal status
+   * at this point necessarily belongs to a previous process that's no longer running —
+   * nothing in the current process could have created it yet — so it can never actually
+   * finish and is marked failed with a clear reason instead of hanging forever.
+   */
+  recoverOrphanedTasks(reason: string): Task[] {
+    const orphaned = this.store.list().filter((task) => !TERMINAL_STATUSES.includes(task.status));
+    for (const task of orphaned) {
+      this.setError(task.id, reason);
+      this.setStatus(task.id, "failed");
+    }
+    return orphaned;
   }
 }

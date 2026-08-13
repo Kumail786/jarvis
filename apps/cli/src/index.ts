@@ -24,7 +24,7 @@ function printHelp(): void {
 
 Commands:
   doctor      Check the local environment for missing dependencies/permissions
-  chat        Interactive text conversation with Jarvis (standalone, in-process)
+  chat        Interactive text conversation with Jarvis (connects to the daemon, auto-starting it if needed)
   start       Run the persistent daemon the dashboard/other clients connect to
   status      Show current Jarvis state                         (Phase 1, not yet implemented)
   tasks       List tasks                                        (Phase 1, not yet implemented)
