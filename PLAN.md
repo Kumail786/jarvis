@@ -172,22 +172,26 @@ Priority build order per `§54`:
 - Expanded MCP servers + external service integrations (`§20, §29`).
 - **Exit criteria:** two agents can run concurrently on distinct tasks (e.g. one researching, one coding via a Git worktree) without corrupting shared state (`§41`); a taught skill can be triggered by natural language and re-run.
 
-### Phase 3 — Voice (deferred — needs external paid accounts)
-- LiveKit-based streaming mic input, VAD, STT (English/Urdu/Roman Urdu/mixed), streaming TTS, barge-in/interrupt (`§16`).
+### Phase 3 — Voice ✅ (single-provider, single-language — narrower than originally planned)
+- Built on Azure AI Speech (STT + TTS) instead of LiveKit — a single-account, cheap/free-trial-friendly provider beat standing up LiveKit plus separate STT/TTS vendors for a first pass (`§16`, `§61`).
+- Streaming mic capture from the dashboard, streaming TTS playback, barge-in/interrupt — verified against the live daemon.
+- **Known gap vs. the original spec:** multi-language auto-detect (English/Urdu/Roman Urdu/mixed) is rejected by the live Azure resource/tier — empirically confirmed via isolated repro, not assumed. Voice currently runs single fixed-language (`en-US` default). Multi-language remains open for a future pass (either a higher Azure tier, or a provider swap).
 - Implemented strictly as a new input/output adapter over the existing core API — no core logic duplication (`§56`).
-- **Exit criteria:** a spoken instruction can be interrupted mid-response and redirected, matching the `§16` example.
 
 ### Phase 4 — Dashboard ✅
 - Tauri + React desktop UI for an external LCD, consuming the event bus: Jarvis state (listening/thinking/acting/speaking/waiting), transcription, conversation, computer context, active agents/tasks, approvals, tool activity, MCP/voice/Claude Code status (`§33–34`).
 - Built only after Phase 1–2 reliability is proven — reliability before aesthetics (`§57`).
 - **Exit criteria:** dashboard reflects live task/agent state during a real Phase 1/2 scenario with no polling hacks (event-driven). — **Met.** Required building the persistent `jarvis start` daemon (`apps/server`'s WebSocket layer) that Phase 2 didn't have yet, since a separate dashboard process can't see into another process's in-memory Supervisor. Verified against the live app: real approval round-tripped through an actual UI click, persisted to `~/.jarvis/permissions.json`, executed, and reflected back — no polling.
-- Open item carried to Phase 5: `jarvis chat` is still a standalone in-process mode, not a client of the daemon — "one brain, many clients" (`§17`) isn't fully unified yet.
+- ~~Open item carried to Phase 5: `jarvis chat` is still a standalone in-process mode~~ — **resolved**: `jarvis chat` is now a thin WebSocket client of the daemon (auto-launching it if nothing's listening), the same as the dashboard — "one brain, many clients" (`§17`) is fully unified.
 
-### Phase 5 — Scheduling & hardening
-- Recurring/scheduled task triggers (`§32`).
-- Observability polish — full action logging, `jarvis task inspect` (`§35`).
-- Complete documentation set (`§50`): README, ARCHITECTURE, SETUP, SECURITY, PERMISSIONS, AGENTS, CAPABILITIES, COMPUTER_USE, VOICE, MEMORY, MCP, CLAUDE_CODE, DEVELOPMENT, TROUBLESHOOTING, ROADMAP, plus ongoing `docs/adr/`.
-- Engineering-quality pass per `§51` (typing, structured errors, tests, no god-classes, no unnecessary abstraction).
+### Phase 5 — Scheduling & hardening (in progress)
+- ✅ Daemon-restart recovery: any task left non-terminal at startup (no process left to finish it) is swept and marked failed with a clear reason, instead of hanging forever.
+- ✅ Packaging: real app icon + menu-bar tray icon, tray menu (Open/Quit), hide-on-close, daemon auto-spawn on launch. **Caveat:** this makes Jarvis a real double-clickable app on the machine it was built on — not yet a portable installer for other machines (would need a bundled Node runtime + native deps: better-sqlite3, Playwright's Chromium, Peekaboo).
+- ✅ `README.md` (this file's companion, repo root).
+- ⬜ Recurring/scheduled task triggers (`§32`).
+- ⬜ Observability polish — full action logging, `jarvis task inspect`/`jarvis status`/`jarvis tasks` are still unimplemented stubs (`§35`).
+- ⬜ Rest of the documentation set (`§50`): ARCHITECTURE, SETUP, SECURITY, PERMISSIONS, AGENTS, CAPABILITIES, COMPUTER_USE, VOICE, MEMORY, MCP, CLAUDE_CODE, DEVELOPMENT, TROUBLESHOOTING, ROADMAP, plus ongoing `docs/adr/`.
+- ⬜ Engineering-quality pass per `§51` (typing, structured errors, tests, no god-classes, no unnecessary abstraction).
 
 ---
 

@@ -127,12 +127,19 @@ function checkTccPermission(
 }
 
 function checkMicrophoneHint(): DoctorCheck {
+  const voiceConfigured = existsSync(join(homedir(), ".jarvis", "voice.json"));
   return {
     id: "microphone_permission",
     label: "Microphone permission",
     status: "warn",
-    detail: "Not required until Phase 3 (voice).",
-    fix: "System Settings → Privacy & Security → Microphone → enable when voice is implemented.",
+    // Peekaboo (the only permission source this check has) doesn't report Microphone —
+    // it's an OS grant tied to whatever process calls getUserMedia (the dashboard), not
+    // something checkable from the CLI. This can only say whether voice is set up, not
+    // whether the OS grant itself is present.
+    detail: voiceConfigured
+      ? "Voice is configured (~/.jarvis/voice.json) — grant Microphone to the dashboard app when prompted."
+      : "Voice isn't configured yet (no ~/.jarvis/voice.json) — run the Azure Speech setup to enable it.",
+    fix: "System Settings → Privacy & Security → Microphone → enable for the Jarvis dashboard.",
   };
 }
 
