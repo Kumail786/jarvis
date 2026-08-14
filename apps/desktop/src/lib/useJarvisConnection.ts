@@ -450,9 +450,26 @@ export function useJarvisConnection(url: string): JarvisConnection {
     // the microphone stays open while Jarvis is speaking, so without it the mic hears the
     // reply through the speakers, the recognizer reports speech, and Jarvis barges in on
     // itself and abandons the rest of its own answer. Headphones avoid this entirely.
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (error) {
+      // Silent failure here means clicking the mic button visibly does nothing — this is
+      // the only place that error is ever seen, so it goes to the same activity feed a
+      // server-reported system.error would.
+      console.error("getUserMedia failed", error);
+      dispatch({
+        type: "message",
+        message: {
+          kind: "event",
+          event: "system.error",
+          payload: { message: "Couldn't access the microphone — check System Settings → Privacy & Security → Microphone." },
+        },
+      });
+      return;
+    }
     const audioContext = new AudioContext();
     const source = audioContext.createMediaStreamSource(stream);
     // ScriptProcessorNode only fires onaudioprocess while connected through to the
