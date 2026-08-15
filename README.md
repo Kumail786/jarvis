@@ -31,6 +31,9 @@ below — so it's a real local install, not yet a portable download-and-drag ins
 ## Requirements
 
 - macOS 15+ (Jarvis is Mac-only by design — it drives the OS directly)
+- Xcode Command Line Tools (`xcode-select --install`) — needed to compile a couple of native
+  modules during `pnpm install`. Already present on any Mac that's used Terminal/Git before;
+  if `pnpm install` fails with a compiler error, this is almost certainly why
 - [Homebrew](https://brew.sh), Node.js >= 22, and pnpm (`packageManager` pinned in
   `package.json`) — needed to build Jarvis; you don't need to already know these tools, the
   setup wizard below walks you through what's missing
