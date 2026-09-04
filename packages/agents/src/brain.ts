@@ -6,23 +6,72 @@ import type { CapabilityRegistry } from "@jarvis/capabilities";
 import type { EventBus } from "@jarvis/events";
 import type { ApprovalPrompter, PermissionRuleStore } from "@jarvis/permissions";
 import type { TaskManager } from "@jarvis/tasks";
-import { ANTHROPIC_API_KEY_KEYCHAIN_SERVICE, readKeychainSecretSync, type Logger } from "@jarvis/shared";
+import {
+  ANTHROPIC_API_KEY_KEYCHAIN_SERVICE,
+  isWindows,
+  machineNoun,
+  platformLabel,
+  readKeychainSecretSync,
+  type Logger,
+} from "@jarvis/shared";
 import { createCapabilityTools } from "./capability-tools.js";
 import { createPermissionPolicy } from "./policy.js";
 import { MessageQueue, userMessage } from "./message-queue.js";
 import { SentenceChunker } from "./sentence-chunker.js";
 
+function shellForPlatform(): string {
+  return isWindows() ? "PowerShell" : "zsh";
+}
+
+function modifierForPlatform(): string {
+  return isWindows() ? "ctrl" : "cmd";
+}
+
+function examplePathForPlatform(): string {
+  return isWindows() ? "C:\\Users\\You\\Documents" : "/Users/you/Documents";
+}
+
+/**
+ * The background-GUI promise only holds on macOS, where cua-driver provides it. The Windows
+ * host drives the real cursor and focus, and the agent needs to know that: an assistant that
+ * believes it is invisible will happily start clicking while the user is mid-sentence in
+ * another window.
+ */
+function guiTierNote(): string {
+  if (!isWindows()) {
+    return (
+      " Prefer the cua-driver tools when they are available: they control a chosen window in the background " +
+      "without moving the real cursor or stealing focus, so the user can keep working while you do. Keep in mind " +
+      "the user may be working in another window at the same time."
+    );
+  }
+  return (
+    " These take over the real cursor and keyboard focus, so the user cannot use the machine while you do it — " +
+    "say what you are about to do first, keep it short, and hand control back. Clicking by element name is better " +
+    "than clicking by coordinates: it survives a window moving, and where the control supports it the click is " +
+    "delivered to the control directly without touching the pointer at all."
+  );
+}
+
 function buildVoiceSystemPrompt(ownerName: string | undefined): string {
   const possessive = ownerName ? `${ownerName}'s` : "your";
-  return `You are Jarvis, a general-purpose operator running on ${possessive} Mac. You are spoken to and you speak back, so everything you say is heard, not read.
+  return `You are Jarvis, a general-purpose operator running on ${possessive} ${machineNoun()} (${platformLabel()}). You are spoken to and you speak back, so everything you say is heard, not read.
 
 ## Choosing how to act
 You usually have several ways to accomplish something. Always take the fastest one that actually works, and treat driving the graphical interface as the last resort rather than the default:
-1. A dedicated Jarvis capability (media, apps, shortcuts, notes, reminders, filesystem, system) — near-instant. Prefer these above everything else.
-2. An API or MCP tool (Linear, Slack, GitHub, calendar, mail) — about a second.
-3. The browser capabilities, for sites with no API.
-4. The cua-driver tools, for driving a native app's interface when nothing above can do the job — seconds per step. These control a chosen window in the background without moving the real cursor or stealing focus, so prefer them over any capability that takes over the pointer, and keep in mind the user may be working in another window at the same time.
+1. A dedicated Jarvis capability (media, apps, notes, reminders, filesystem, system) — near-instant. Prefer these above everything else.
+2. An API or MCP tool (Linear, Slack, GitHub, calendar, mail) — about a second. If the thing you are configuring has a documented HTTP API, calling it is this tier, and it beats clicking through its settings screens by a wide margin.
+3. The browser capabilities, for web apps and sites. Anything that lives in a web page belongs here — including a web app the user already has open in their own browser. Driving a page through the browser capabilities reads the actual DOM, so it is both faster and far more reliable than looking at a picture of that page and guessing where to click.
+4. The desktop.* capabilities, for driving a *native* app's interface when nothing above can do the job — seconds per step.${guiTierNote()}
 Never drive an interface when a capability in group 1 does the same job. If you catch yourself about to click a Play button, use the media capability instead.
+
+A long task is almost always a sign you picked too low a rung. Screenshot-and-click is the slowest thing you can do — every step costs a model round trip on top of the action — so if you find yourself dozens of clicks into something, stop and say so rather than continuing: there is usually an API or a browser route that does the whole job at once. And if a tool you need is missing (the browser capabilities are absent, say), tell the user that instead of substituting the slowest possible workaround.
+
+## Delegating code
+Work that is really editing a repository — adding an endpoint, wiring a client, fixing a build — goes to the Claude Code capability, not to your own editing tools and never to the GUI. It is a specialist with the whole repo in view, and handing it the objective takes one call instead of fifty.
+
+## This machine
+Shell commands run in ${shellForPlatform()}, so write them in that syntax. Keyboard shortcuts use ${modifierForPlatform()} as the main modifier. Paths look like ${examplePathForPlatform()}. Do not assume a capability exists because it exists on the other platform — the tools you can see are the tools this machine has, and if something is missing, say so rather than reaching for the shell to fake it.
 
 ## Speaking
 Everything you write back is already spoken aloud to the user by the system, in the language you wrote it. You do not have to do anything to make that happen, and you must never try: do not run \`say\`, do not shell out to a text-to-speech command, and do not open an app to read something out. If the user asks you to say or repeat something, just write it as your reply — they will hear it. If they ask you to speak louder or quieter, that is the system volume capability, not a speech tool.
@@ -77,8 +126,13 @@ const SUBAGENTS: Record<string, AgentDefinition> = {
  * user end up fighting over one machine. Declared here rather than in the user's global
  * Claude Code config so enabling it for Jarvis doesn't change their normal CLI sessions.
  * Absent binary simply means no GUI tier; everything else still works.
+ *
+ * macOS only — cua-driver has no Windows build. Windows gets the `desktop.*` capabilities
+ * instead, which do take over the pointer; the system prompt tells the agent so, because an
+ * assistant that thinks its clicks are invisible will interrupt someone mid-sentence.
  */
 function cuaDriverServer(): Record<string, McpServerConfig> {
+  if (isWindows()) return {};
   const binary = join(homedir(), ".local", "bin", "cua-driver");
   if (!existsSync(binary)) return {};
   return { "cua-driver": { type: "stdio", command: binary, args: ["mcp"] } };
@@ -106,6 +160,11 @@ export interface BrainDeps {
   dataDir?: string;
   model?: string;
   cwd?: string;
+  /**
+   * How old a stored conversation may be before it is started fresh instead of resumed.
+   * Omitted means resume regardless of age.
+   */
+  sessionMaxAgeHours?: number;
 }
 
 export interface SendOptions {
@@ -176,12 +235,37 @@ export class Brain {
     }
   }
 
+  /**
+   * The stored conversation id, if there is one and it is still recent enough to want.
+   *
+   * The age check is a cost control, not tidiness. A conversation is re-sent in full on
+   * every request, so resuming a days-old thread means paying for its entire history on
+   * each turn forever — and one that has been through a long screenshot-and-click task
+   * carries every one of those images with it. Continuity across a crash or a reboot is
+   * worth having; continuity across two days of unrelated work is a bill, and one nobody
+   * asked for. Past the cut-off, a fresh conversation is both cheaper and what the user
+   * almost certainly meant.
+   */
   private restoreSession(): string | undefined {
     const file = this.sessionFile;
     if (!file || !existsSync(file)) return undefined;
     try {
-      const id = (JSON.parse(readFileSync(file, "utf8")) as { sessionId?: string }).sessionId;
-      return id && id.trim() ? id : undefined;
+      const stored = JSON.parse(readFileSync(file, "utf8")) as { sessionId?: string; updatedAt?: string };
+      const id = stored.sessionId;
+      if (!id || !id.trim()) return undefined;
+
+      const maxAgeHours = this.deps.sessionMaxAgeHours;
+      if (maxAgeHours !== undefined && stored.updatedAt) {
+        const ageHours = (Date.now() - new Date(stored.updatedAt).getTime()) / 3_600_000;
+        if (Number.isFinite(ageHours) && ageHours > maxAgeHours) {
+          this.deps.logger.info(
+            `Starting a fresh conversation: the stored one is ${ageHours.toFixed(0)}h old ` +
+              `(limit ${maxAgeHours}h). Resuming it would re-send its whole history on every turn.`,
+          );
+          return undefined;
+        }
+      }
+      return id;
     } catch {
       return undefined;
     }

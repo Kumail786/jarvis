@@ -79,7 +79,7 @@ describe("TaskManager", () => {
 
     const updated = manager.addToolCall(task.id, {
       id: "call-1",
-      capabilityId: "mac.app.launch",
+      capabilityId: "desktop.app.launch",
       input: { app: "Calculator" },
       status: "running",
       startedAt: new Date().toISOString(),
@@ -92,7 +92,7 @@ describe("TaskManager", () => {
     const task = manager.create("do a thing");
     manager.addToolCall(task.id, {
       id: "call-1",
-      capabilityId: "mac.app.launch",
+      capabilityId: "desktop.app.launch",
       input: {},
       status: "running",
       startedAt: new Date().toISOString(),

@@ -89,6 +89,28 @@ export function createCapabilityTools(options: CreateCapabilityToolsOptions): Ca
               taskId: currentTaskId(),
               logger,
             });
+
+            // A capability that produced an image gets to say so, and its bytes go back as
+            // an image block rather than as base64 inside a text block. This is not a
+            // formatting preference: a model cannot see base64 text, so before this the
+            // agent was driving the GUI blind — taking a screenshot, receiving ~400,000
+            // characters it could not interpret, and clicking on guesswork. It then had to
+            // spend a second round trip calling Read on the file path to actually look at
+            // the thing it had just captured.
+            const presented = capability.presentImage?.(output);
+            if (presented) {
+              return {
+                content: [
+                  {
+                    type: "image" as const,
+                    data: presented.image.base64,
+                    mimeType: presented.image.mimeType,
+                  },
+                  { type: "text" as const, text: JSON.stringify(presented.text ?? null) },
+                ],
+              };
+            }
+
             return {
               content: [{ type: "text" as const, text: JSON.stringify(output ?? null) }],
             };

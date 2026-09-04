@@ -6,3 +6,4 @@ export * from "./apps.js";
 export * from "./shortcuts.js";
 export * from "./notes.js";
 export * from "./reminders.js";
+export { MEDIA_APP_IDS } from "./media.js";

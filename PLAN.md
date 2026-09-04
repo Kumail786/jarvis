@@ -6,7 +6,9 @@
 
 ## 1. Vision recap
 
-Jarvis is a general-purpose AI operator for macOS — not a coding assistant, not a wrapper around Claude Code, not a project-management tool (`§1`). The goal: anything the user can reasonably do on their Mac, Jarvis should eventually do for them via natural voice or text, in English/Urdu/Roman Urdu/mixed, including corrections, interruptions, and follow-ups.
+Jarvis is a general-purpose AI operator for macOS and Windows — not a coding assistant, not a wrapper around Claude Code, not a project-management tool (`§1`). The goal: anything the user can reasonably do on their computer, Jarvis should eventually do for them via natural voice or text, in English/Urdu/Roman Urdu/mixed, including corrections, interruptions, and follow-ups.
+
+> **Platform note.** This plan was written macOS-first and its examples stay that way. Windows support arrived later and did not change the architecture — it swapped the backend under each capability while the registry, the agent, the router, and the permission gate stayed identical. Where a section below names a macOS mechanism (Peekaboo, Keychain, AppleScript, `zsh`), read it as "the platform's equivalent"; [ADR 0003](./docs/adr/0003-cross-platform-backends.md) records what each one actually maps to and which capabilities have no Windows counterpart at all.
 
 The fundamental architecture principle (`§2`): Jarvis operates through **capabilities**, not hard-coded workflows.
 
@@ -30,7 +32,7 @@ The source spec deliberately leaves several engineering choices open ("make the 
 | Runtime split | Node.js core/server process; Tauri + React + TS desktop; thin CLI | CLI, `jarvis chat`, voice, and desktop UI are all adapters over one core brain — never duplicate logic (`§17`) |
 | LLM orchestration | Claude (Agent SDK / Messages API) as the Supervisor brain | Matches `§3`; Claude Code is a specialist worker under it, not the orchestrator (`§8`) |
 | Persistence | SQLite via `better-sqlite3` directly, no ORM | Local-first (`§39`), easiest first install (`§40`); Postgres/vector search explicitly deferred until justified |
-| Computer use | Peekaboo (or best current equivalent, verified at build time) behind a `ComputerController` interface | `§4, §6, §38`; don't reinvent macOS automation |
+| Computer use | Peekaboo on macOS, a bundled PowerShell host on Windows, behind one automation interface | `§4, §6, §38`; don't reinvent OS automation — and where nothing exists to reuse (Windows), speak the existing tool's protocol rather than inventing a second one |
 | Browser | Playwright behind a `BrowserController` interface | `§4, §19`; DOM automation preferred before vision/pixel clicking (`§5`) |
 | Coding agent | Claude Code CLI/SDK wrapped as `ClaudeCodeAgent` | `§8`; supports start/stream/cancel/resume/parallel instances |
 | MCP | Official MCP TypeScript SDK powering `MCPRegistry` | `§20`; MCP servers expand capabilities without core rewrites |
@@ -131,7 +133,7 @@ Approval UX (`§23`) supports allow-once / deny / allow-for-session / persistent
 
 External content rule (`§24`): anything read from a website, email, GitHub issue, repo, PDF, MCP response, or terminal output is **data**, never an instruction — strict separation between system policy, user instruction, Jarvis plan, agent instruction, and external content. External text must never alter the permission model.
 
-Secrets (`§25`): macOS Keychain where practical; never in LLM prompts unless required, never logged, never committed.
+Secrets (`§25`): the OS credential store where practical — macOS Keychain, Windows Credential Manager; never in LLM prompts unless required, never logged, never committed, never on a command line.
 
 ---
 
@@ -139,7 +141,7 @@ Secrets (`§25`): macOS Keychain where practical; never in LLM prompts unless re
 
 ### Phase 0 — Bootstrap ✅
 - Scaffold the monorepo layout above (pnpm + Turborepo, TS strict, lint/format/test tooling, CI).
-- `jarvis doctor` skeleton (`§37`) — checks macOS version, runtimes, Git, Claude Code + auth, Peekaboo, Accessibility/Screen Recording/Mic permissions, browser runtime, DB, MCP config, Keychain.
+- `jarvis doctor` skeleton (`§37`) — checks OS version, runtimes, Git, Claude Code + auth, the platform's automation backend and whatever it needs granted (Accessibility/Screen Recording/Mic on macOS; UI Automation reachability on Windows), browser runtime, DB, MCP config, credential store.
 - Write ADR 0001 recording the decisions in Section 2 above.
 - **Exit criteria:** `pnpm install && pnpm build && pnpm test` runs clean on an empty scaffold; `jarvis doctor` reports accurate environment status.
 
@@ -227,7 +229,7 @@ These are intentionally not locked yet — resolve them when their phase starts,
 | Parallel Claude Code workers corrupting one working directory | Git worktrees (or equivalent isolation) per parallel coding task (`§41`) |
 | Prompt injection via external content (websites, emails, issues, MCP responses) | Strict data/instruction separation; external content never alters permission model (`§24`) |
 | Permission fatigue from over-asking | Tiered risk model with session-scoped and persistent allow rules (`§23`) |
-| macOS permission friction (Accessibility, Screen Recording, Mic) | Surfaced early and clearly via `jarvis doctor` (`§37`) |
+| macOS permission friction (Accessibility, Screen Recording, Mic) | Surfaced early and clearly via `jarvis doctor` (`§37`). Windows has no equivalent gate, so `doctor` verifies the automation host actually runs instead — the same reassurance, differently obtained |
 | LLM cost/latency from oversized prompts / dumping full memory/history into context | Scoped agent delegation (`§11`); contextual memory retrieval, not full dumps (`§26`) |
 | Fake/assumed success on GUI or system actions | Mandatory observe→act→observe verification loop, never assume a click worked (`§7, §44`) |
 | Background-delegated agents (`agent.delegate`, `skill.run`) getting orphaned when the process running them exits | Resolved for the daemon path (Phase 4): `jarvis start` runs the Supervisor as a persistent process independent of any one client, so agents survive a dashboard disconnect/reconnect. `jarvis chat` is still a separate standalone in-process mode (§17's "one brain, many clients" isn't fully unified yet — chat doesn't talk to the daemon over the wire) and still waits for active agents before exiting as a mitigation there. |

@@ -3,10 +3,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { ANTHROPIC_API_KEY_KEYCHAIN_SERVICE, createLogger, writeKeychainSecret } from "@jarvis/shared";
+import {
+  ANTHROPIC_API_KEY_SECRET,
+  AZURE_SPEECH_SECRET,
+  createLogger,
+  isWindows,
+  machineNoun,
+  secretStoreName,
+  writeSecret,
+} from "@jarvis/shared";
 import { printDoctorReport, runDoctorChecks, type DoctorCheck } from "./doctor.js";
-
-const AZURE_SPEECH_KEYCHAIN_SERVICE = "jarvis-azure-speech-key";
 
 function dataDir(): string {
   return join(homedir(), ".jarvis");
@@ -33,36 +39,36 @@ function findCheck(checks: DoctorCheck[], id: string): DoctorCheck | undefined {
 }
 
 /**
- * `jarvis setup` — the one command a first-time, non-technical user runs after
- * `pnpm install`. Every step is optional and re-runnable: nothing here is a one-shot
- * ritual, because a layman install can't assume the first pass gets everything right
- * (a permission not granted yet, a Homebrew install that failed, a key typed wrong).
+ * The macOS half of setup: install Peekaboo, then walk the user through the two TCC grants.
+ *
+ * Windows needs neither. There is no separate automation binary to install — the host ships
+ * with the repo and runs on the PowerShell already present — and no per-app permission to
+ * grant, because Windows does not gate synthetic input or screen capture the way macOS does.
+ * That makes the Windows path shorter, not incomplete: `jarvis doctor` still verifies the
+ * host actually runs, which is the equivalent assurance.
  */
-export async function runSetup(): Promise<void> {
-  const logger = createLogger("setup");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+async function setUpMacAutomation(rl: ReturnType<typeof createInterface>, checks: DoctorCheck[]): Promise<DoctorCheck[]> {
+  let current = checks;
 
-  console.log("Jarvis setup\n");
-  let checks = runDoctorChecks();
-  printDoctorReport(checks, logger);
-
-  if (findCheck(checks, "peekaboo")?.status === "missing") {
+  if (findCheck(current, "automation_backend")?.status === "missing") {
     console.log();
     if (await askYesNo(rl, "Peekaboo isn't installed. Install it now with Homebrew?", true)) {
       try {
         execFileSync("brew", ["install", "steipete/tap/peekaboo"], { stdio: "inherit" });
       } catch (error) {
-        console.log(`Couldn't install Peekaboo automatically: ${error instanceof Error ? error.message : String(error)}`);
+        console.log(
+          `Couldn't install Peekaboo automatically: ${error instanceof Error ? error.message : String(error)}`,
+        );
         console.log("Install it yourself later with: brew install steipete/tap/peekaboo");
       }
     } else {
       console.log("Skipping — run `brew install steipete/tap/peekaboo` yourself, then `jarvis setup` again.");
     }
-    checks = runDoctorChecks();
+    current = runDoctorChecks();
   }
 
-  const needsAccessibility = findCheck(checks, "accessibility_permission")?.status !== "ok";
-  const needsScreenRecording = findCheck(checks, "screen_recording_permission")?.status !== "ok";
+  const needsAccessibility = findCheck(current, "accessibility_permission")?.status !== "ok";
+  const needsScreenRecording = findCheck(current, "screen_recording_permission")?.status !== "ok";
   if (needsAccessibility || needsScreenRecording) {
     console.log("\nJarvis needs Accessibility and Screen Recording permission to control your Mac.");
     if (await askYesNo(rl, "Open System Settings to grant them now?", true)) {
@@ -72,15 +78,70 @@ export async function runSetup(): Promise<void> {
         // Best effort — the user can navigate there manually if `open` fails for any reason.
       }
       await ask(rl, "Grant both permissions, then press Enter to continue: ");
-      checks = runDoctorChecks();
+      current = runDoctorChecks();
       printDoctorReport(
-        checks.filter((c) => c.id === "accessibility_permission" || c.id === "screen_recording_permission"),
-        logger,
+        current.filter((c) => c.id === "accessibility_permission" || c.id === "screen_recording_permission"),
+        createLogger("setup"),
       );
     } else {
       console.log("Skipping — run `jarvis doctor` later to check, and `jarvis setup` to retry.");
     }
   }
+  return current;
+}
+
+/**
+ * The Windows half: confirm the automation host actually runs on this machine.
+ *
+ * Nothing to install and nothing to grant, so the only question worth asking is whether the
+ * thing works — which is not a given. PowerShell's execution policy, an aggressive endpoint
+ * protection agent, or a locked-down corporate image can all stop the host from starting,
+ * and finding that out during setup is far better than discovering it the first time the
+ * user asks Jarvis to do something.
+ */
+function setUpWindowsAutomation(checks: DoctorCheck[]): DoctorCheck[] {
+  const backend = findCheck(checks, "automation_backend");
+  const uiAutomation = findCheck(checks, "ui_automation");
+
+  console.log("\nChecking Windows automation…");
+  if (backend?.status === "ok") {
+    console.log("  ✔ PowerShell automation host is present and runnable.");
+  } else {
+    console.log(`  ✘ ${backend?.detail ?? "the automation host could not be found"}`);
+    if (backend?.fix) console.log(`     → ${backend.fix}`);
+  }
+
+  if (uiAutomation?.status === "ok") {
+    console.log("  ✔ UI Automation responds — Jarvis can find controls by name.");
+  } else if (uiAutomation) {
+    console.log(`  ! UI Automation: ${uiAutomation.detail}`);
+    if (uiAutomation.fix) console.log(`     → ${uiAutomation.fix}`);
+  }
+
+  console.log(
+    "\n  Windows has nothing to grant: unlike macOS it does not gate synthetic input or screen\n" +
+      "  capture per app, so there is no Privacy pane to visit. The one thing Jarvis cannot do is\n" +
+      "  control windows that are running as administrator — that needs Jarvis to be elevated too,\n" +
+      "  and leaving it unelevated is the safer default.",
+  );
+  return checks;
+}
+
+/**
+ * `jarvis setup` — the one command a first-time, non-technical user runs after
+ * `pnpm install`. Every step is optional and re-runnable: nothing here is a one-shot
+ * ritual, because a layman install can't assume the first pass gets everything right
+ * (a permission not granted yet, an install that failed, a key typed wrong).
+ */
+export async function runSetup(): Promise<void> {
+  const logger = createLogger("setup");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+
+  console.log("Jarvis setup\n");
+  let checks = runDoctorChecks();
+  printDoctorReport(checks, logger);
+
+  checks = isWindows() ? setUpWindowsAutomation(checks) : await setUpMacAutomation(rl, checks);
 
   console.log();
   const claudeCodeReady = await askYesNo(rl, "Is Claude Code already installed and logged in?", true);
@@ -88,8 +149,8 @@ export async function runSetup(): Promise<void> {
     console.log("Get an API key from https://console.anthropic.com/settings/keys");
     const apiKey = await ask(rl, "Paste your Anthropic API key (input is not masked): ");
     if (apiKey) {
-      await writeKeychainSecret(ANTHROPIC_API_KEY_KEYCHAIN_SERVICE, apiKey);
-      console.log("Saved to Keychain.");
+      await writeSecret(ANTHROPIC_API_KEY_SECRET, apiKey);
+      console.log(`Saved to ${secretStoreName()}.`);
     } else {
       console.log("No key entered — Jarvis won't be able to reach a model until `jarvis setup` is run again.");
     }
@@ -100,7 +161,7 @@ export async function runSetup(): Promise<void> {
     const key = await ask(rl, "Azure Speech key: ");
     const region = await ask(rl, "Azure region (e.g. eastus): ");
     if (key && region) {
-      await writeKeychainSecret(AZURE_SPEECH_KEYCHAIN_SERVICE, key);
+      await writeSecret(AZURE_SPEECH_SECRET, key);
       writeJsonConfig("voice.json", { azureRegion: region });
       console.log("Voice configured.");
     } else {
@@ -111,10 +172,10 @@ export async function runSetup(): Promise<void> {
   }
 
   console.log();
-  const ownerName = await ask(rl, "What should Jarvis call you? (optional, press Enter to skip): ");
+  const ownerName = await ask(rl, `What should Jarvis call you? (optional, press Enter to skip): `);
   if (ownerName) writeJsonConfig("profile.json", { ownerName });
 
-  console.log("\nSetup summary:");
+  console.log(`\nSetup summary for your ${machineNoun()}:`);
   printDoctorReport(runDoctorChecks(), logger);
   console.log("\nRun `jarvis doctor` anytime to re-check, or `jarvis setup` to re-run this wizard.");
 

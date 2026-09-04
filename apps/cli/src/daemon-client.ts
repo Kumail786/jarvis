@@ -54,7 +54,14 @@ export async function connectToDaemon(port = DEFAULT_PORT, dataDir = join(homedi
   const logger = createLogger("cli");
   logger.info("No running Jarvis daemon found — starting one…");
   const cliEntry = join(dirname(fileURLToPath(import.meta.url)), "index.js");
-  const child = spawn(process.execPath, [cliEntry, "start"], { detached: true, stdio: "ignore" });
+  // `windowsHide` matters here: without it, launching the daemon from the desktop app pops a
+  // console window that stays on screen for as long as Jarvis is running. `detached` already
+  // means the daemon outlives this client on both platforms.
+  const child = spawn(process.execPath, [cliEntry, "start"], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
   child.unref();
 
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;

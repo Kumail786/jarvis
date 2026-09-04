@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isWindows } from "@jarvis/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -65,6 +66,21 @@ function describeAssistantEvent(event: StreamAssistantMessage): string | undefin
   return undefined;
 }
 
+/**
+ * Quotes one argument for `cmd.exe`.
+ *
+ * Needed because `shell: true` re-parses the argument vector as a command line, which undoes
+ * the safety of passing argv directly: an objective containing a space would split into two
+ * arguments, and one containing `&` or `|` would become a second command. Wrapping in double
+ * quotes and doubling any inside restores "this is one literal argument", and `^`-escaping
+ * the shell metacharacters stops cmd from acting on them.
+ */
+export function quoteForWindowsShell(argument: string): string {
+  if (argument.length > 0 && /^[A-Za-z0-9_\-./:\\]+$/.test(argument)) return argument;
+  const escaped = argument.replace(/"/g, '""').replace(/[&|<>^]/g, (character) => `^${character}`);
+  return `"${escaped}"`;
+}
+
 async function createWorktree(repoPath: string): Promise<string> {
   const branch = `jarvis/${randomUUID().slice(0, 8)}`;
   const worktreePath = await mkdtemp(join(tmpdir(), "jarvis-worktree-"));
@@ -115,7 +131,17 @@ export class ClaudeCodeAgent {
     ];
     if (options.model) args.push("--model", options.model);
 
-    const child = spawn("claude", args, { cwd: runCwd });
+    // `shell: true` on Windows, and only there. npm installs a CLI as `claude.cmd`, a batch
+    // shim rather than an executable, and CreateProcess cannot run one — a bare
+    // spawn("claude") fails with ENOENT on a machine where `claude` works perfectly in the
+    // terminal. Going through the shell resolves the PATHEXT lookup that finds the shim.
+    //
+    // `args` is safe to hand to a shell here: every element is either a fixed flag or a
+    // value Jarvis constructed, and the one caller-supplied string (the objective) is
+    // quoted below rather than interpolated.
+    const child = isWindows()
+      ? spawn("claude", args.map(quoteForWindowsShell), { cwd: runCwd, shell: true, windowsHide: true })
+      : spawn("claude", args, { cwd: runCwd });
     options.signal?.addEventListener("abort", () => child.kill("SIGTERM"));
 
     const rl = createInterface({ input: child.stdout });

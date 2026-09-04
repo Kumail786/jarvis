@@ -38,120 +38,131 @@ import {
   writeTextFile,
 } from "./filesystem.js";
 import { listProcesses, terminateProcess, topProcessesByCpu } from "./process.js";
-import { getDiskUsage, getSystemInfo, getVolume, setVolume } from "./system.js";
-import { executeShell } from "./shell.js";
+import { adjustVolume, defaultVolumePath, getDiskUsage, getSystemInfo, getVolume, setVolume } from "./system.js";
+import { executeShell, shellName } from "./shell.js";
+import { backendName } from "./automation.js";
 
 function capability<TInput, TOutput>(def: Capability<TInput, TOutput>): Capability<TInput, TOutput> {
   return def;
 }
 
+/**
+ * Recorded per capability so the dashboard can say what actually did the work — Peekaboo on
+ * macOS, the bundled PowerShell host on Windows. Resolved once: the platform cannot change
+ * while the process is running.
+ */
+const AUTOMATION_PROVIDER = backendName();
+
+/** `ps`/`df` on macOS, CIM queries on Windows. */
+const PROCESS_PROVIDER = shellName();
+
 export function createComputerCapabilities(): Capability[] {
   return [
     capability({
-      id: "mac.app.list",
+      id: "desktop.app.list",
       name: "List running applications",
-      description: "Lists currently running macOS applications.",
-      provider: "peekaboo",
+      description: "Lists the applications currently running, with their process ids and whether each is frontmost.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({}),
       outputSchema: z.array(z.unknown()),
       execute: () => listApps(),
     }),
     capability({
-      id: "mac.app.launch",
+      id: "desktop.app.launch",
       name: "Launch application",
-      description: "Opens/launches a macOS application by name.",
-      provider: "peekaboo",
+      description: "Opens an application by name, or brings it to the front if it is already running.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ app: z.string(), foreground: z.boolean().optional() }),
       outputSchema: z.unknown(),
       execute: ({ app, foreground }) => launchApp(app, { foreground }),
     }),
     capability({
-      id: "mac.app.quit",
+      id: "desktop.app.quit",
       name: "Quit application",
-      description: "Quits a macOS application, optionally forcing it.",
-      provider: "peekaboo",
+      description: "Quits an application, asking it to close first so it can save; force skips that and kills it.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ app: z.string(), force: z.boolean().optional() }),
       outputSchema: z.unknown(),
       execute: ({ app, force }) => quitApp(app, { force }),
     }),
     capability({
-      id: "mac.app.focus",
+      id: "desktop.app.focus",
       name: "Focus application",
       description: "Brings a running application to the foreground.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ app: z.string() }),
       outputSchema: z.unknown(),
       execute: ({ app }) => focusApp(app),
     }),
     capability({
-      id: "mac.app.hide",
+      id: "desktop.app.hide",
       name: "Hide application",
       description: "Hides a running application.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ app: z.string() }),
       outputSchema: z.unknown(),
       execute: ({ app }) => hideApp(app),
     }),
     capability({
-      id: "mac.window.list",
+      id: "desktop.window.list",
       name: "List windows",
       description: "Lists the windows belonging to an application.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ app: z.string() }),
       outputSchema: z.array(z.unknown()),
       execute: ({ app }) => listWindows(app),
     }),
     capability({
-      id: "mac.window.focus",
+      id: "desktop.window.focus",
       name: "Focus window",
       description: "Brings a specific window to the foreground.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ app: z.string().optional(), windowId: z.number().optional(), windowTitle: z.string().optional() }),
       outputSchema: z.unknown(),
       execute: (target) => focusWindow(target),
     }),
     capability({
-      id: "mac.window.close",
+      id: "desktop.window.close",
       name: "Close window",
       description: "Closes a specific window.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ app: z.string().optional(), windowId: z.number().optional(), windowTitle: z.string().optional() }),
       outputSchema: z.unknown(),
       execute: (target) => closeWindow(target),
     }),
     capability({
-      id: "mac.window.minimize",
+      id: "desktop.window.minimize",
       name: "Minimize window",
-      description: "Minimizes a window to the Dock.",
-      provider: "peekaboo",
+      description: "Minimizes a window (to the Dock on macOS, the taskbar on Windows).",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ app: z.string().optional(), windowId: z.number().optional(), windowTitle: z.string().optional() }),
       outputSchema: z.unknown(),
       execute: (target) => minimizeWindow(target),
     }),
     capability({
-      id: "mac.window.maximize",
+      id: "desktop.window.maximize",
       name: "Maximize window",
       description: "Fills the target screen's visible bounds with the window.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ app: z.string().optional(), windowId: z.number().optional(), windowTitle: z.string().optional() }),
       outputSchema: z.unknown(),
       execute: (target) => maximizeWindow(target),
     }),
     capability({
-      id: "mac.window.move",
+      id: "desktop.window.move",
       name: "Move window",
       description: "Moves a window to a new screen position.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({
         app: z.string().optional(),
@@ -164,10 +175,10 @@ export function createComputerCapabilities(): Capability[] {
       execute: ({ x, y, ...target }) => moveWindow(target, x, y),
     }),
     capability({
-      id: "mac.window.resize",
+      id: "desktop.window.resize",
       name: "Resize window",
       description: "Resizes a window.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({
         app: z.string().optional(),
@@ -180,20 +191,24 @@ export function createComputerCapabilities(): Capability[] {
       execute: ({ width, height, ...target }) => resizeWindow(target, width, height),
     }),
     capability({
-      id: "mac.screen.list",
+      id: "desktop.screen.list",
       name: "List screens",
       description: "Lists connected displays.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({}),
       outputSchema: z.array(z.unknown()),
       execute: () => listScreens(),
     }),
     capability({
-      id: "mac.screen.capture",
+      id: "desktop.screen.capture",
       name: "Take screenshot",
-      description: "Captures a screenshot of the screen, an app, or a specific window.",
-      provider: "peekaboo",
+      description:
+        "Captures a screenshot of the screen, an app, or a specific window, and returns it as an image you can " +
+        "look at directly — you do not need to read the file back from its path. Capture a single window (pass app " +
+        "or windowTitle) rather than the whole screen when you know which window you care about: it is a sharper " +
+        "image of the thing you are actually looking at.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({
         app: z.string().optional(),
@@ -201,14 +216,21 @@ export function createComputerCapabilities(): Capability[] {
         mode: z.enum(["screen", "window", "frontmost"]).optional(),
         outputPath: z.string().optional(),
       }),
-      outputSchema: z.object({ path: z.string(), base64: z.string() }),
+      outputSchema: z.object({ path: z.string(), base64: z.string(), width: z.number(), height: z.number() }),
       execute: (options) => captureScreenshot(options),
+      // The bytes travel as an image block; the text alongside keeps the path and size and
+      // drops the base64, which would otherwise be sent twice — once usefully as an image
+      // and once uselessly as several hundred thousand characters of text.
+      presentImage: ({ base64, path, width, height }) => ({
+        image: { base64, mimeType: "image/png" },
+        text: { path, width, height },
+      }),
     }),
     capability({
-      id: "mac.input.click",
+      id: "desktop.input.click",
       name: "Click",
       description: "Clicks a UI element by query text or screen coordinates.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({
         query: z.string().optional(),
@@ -223,30 +245,34 @@ export function createComputerCapabilities(): Capability[] {
         click(query !== undefined ? { query } : { at: [x ?? 0, y ?? 0] }, options),
     }),
     capability({
-      id: "mac.input.type",
+      id: "desktop.input.type",
       name: "Type text",
       description: "Types text into the focused or targeted application.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ text: z.string(), app: z.string().optional(), clear: z.boolean().optional() }),
       outputSchema: z.unknown(),
       execute: ({ text, ...options }) => typeText(text, options),
     }),
     capability({
-      id: "mac.input.press",
+      id: "desktop.input.press",
       name: "Press keys",
-      description: "Sends a keyboard chord (e.g. cmd+c, Return, ctrl+a).",
-      provider: "peekaboo",
+      description:
+        "Sends a keyboard chord, or a space-separated sequence of them ('ctrl+a delete'). Use the modifier this " +
+        "platform actually uses — cmd on macOS, ctrl on Windows — though 'cmd' is accepted on Windows and treated as " +
+        "ctrl, since that is always what it means. 'win' is the Windows key itself. Named keys: Return, Tab, Escape, " +
+        "Space, Backspace, Delete, Home, End, PageUp, PageDown, arrow keys, F1-F12.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ chord: z.string(), app: z.string().optional() }),
       outputSchema: z.unknown(),
       execute: ({ chord, ...options }) => pressKeys(chord, options),
     }),
     capability({
-      id: "mac.input.scroll",
+      id: "desktop.input.scroll",
       name: "Scroll",
       description: "Scrolls the mouse wheel in a direction.",
-      provider: "peekaboo",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({
         direction: z.enum(["up", "down", "left", "right"]),
@@ -257,20 +283,20 @@ export function createComputerCapabilities(): Capability[] {
       execute: ({ direction, amount, ...options }) => scroll(direction, amount, options),
     }),
     capability({
-      id: "mac.clipboard.get",
+      id: "desktop.clipboard.get",
       name: "Read clipboard",
-      description: "Reads the current macOS clipboard text.",
-      provider: "peekaboo",
+      description: "Reads the text currently on the clipboard.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({}),
       outputSchema: z.string(),
       execute: () => getClipboard(),
     }),
     capability({
-      id: "mac.clipboard.set",
+      id: "desktop.clipboard.set",
       name: "Write clipboard",
-      description: "Writes text to the macOS clipboard.",
-      provider: "peekaboo",
+      description: "Replaces the clipboard contents with this text.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ text: z.string() }),
       outputSchema: z.unknown(),
@@ -374,7 +400,7 @@ export function createComputerCapabilities(): Capability[] {
     capability({
       id: "filesystem.trash",
       name: "Move to Trash",
-      description: "Moves a file or directory to ~/.Trash instead of deleting it permanently.",
+      description: "Moves a file or directory to the Trash (macOS) or Recycle Bin (Windows) so the user can restore it, instead of deleting it permanently.",
       provider: "node:fs",
       riskLevel: "local_modification",
       inputSchema: z.object({ path: z.string() }),
@@ -395,8 +421,9 @@ export function createComputerCapabilities(): Capability[] {
       id: "shell.execute",
       name: "Execute shell command",
       description:
-        "Runs a shell command via zsh and returns stdout/stderr/exit code. Use only when no more specific capability covers the task.",
-      provider: "zsh",
+        `Runs a shell command via ${shellName()} and returns stdout/stderr/exit code. Commands must be written in ` +
+        `${shellName()} syntax. Use only when no more specific capability covers the task.`,
+      provider: shellName(),
       riskLevel: "external_consequential",
       inputSchema: z.object({ command: z.string(), cwd: z.string().optional(), timeoutMs: z.number().optional() }),
       outputSchema: z.unknown(),
@@ -406,7 +433,7 @@ export function createComputerCapabilities(): Capability[] {
       id: "process.list",
       name: "List processes",
       description: "Lists running processes with CPU/memory usage.",
-      provider: "ps",
+      provider: PROCESS_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({}),
       outputSchema: z.array(z.unknown()),
@@ -416,7 +443,7 @@ export function createComputerCapabilities(): Capability[] {
       id: "process.top_cpu",
       name: "Top CPU processes",
       description: "Lists the processes currently using the most CPU.",
-      provider: "ps",
+      provider: PROCESS_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ limit: z.number().optional() }),
       outputSchema: z.array(z.unknown()),
@@ -445,8 +472,10 @@ export function createComputerCapabilities(): Capability[] {
     capability({
       id: "system.disk_usage",
       name: "Disk usage",
-      description: "Returns total/used/free bytes for a mounted volume.",
-      provider: "df",
+      description:
+        `Returns total/used/free bytes for a volume. Defaults to ${defaultVolumePath()}; on Windows pass a drive ` +
+        `letter such as "D:" for any other one.`,
+      provider: PROCESS_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({ path: z.string().optional() }),
       outputSchema: z.unknown(),
@@ -456,7 +485,7 @@ export function createComputerCapabilities(): Capability[] {
       id: "system.volume.get",
       name: "Get volume",
       description: "Reads the current output volume (0-100).",
-      provider: "osascript",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "read_safe",
       inputSchema: z.object({}),
       outputSchema: z.number(),
@@ -465,12 +494,25 @@ export function createComputerCapabilities(): Capability[] {
     capability({
       id: "system.volume.set",
       name: "Set volume",
-      description: "Sets the output volume (0-100).",
-      provider: "osascript",
+      description: "Sets the output volume (0-100). Setting anything above 0 also unmutes, so the change is audible.",
+      provider: AUTOMATION_PROVIDER,
       riskLevel: "local_modification",
       inputSchema: z.object({ level: z.number().min(0).max(100) }),
       outputSchema: z.unknown(),
       execute: ({ level }) => setVolume(level),
+    }),
+    capability({
+      id: "system.volume.adjust",
+      name: "Change volume by a step",
+      description:
+        "Nudges the output volume by a relative amount and returns the level it landed on. Use this for 'louder', " +
+        "'turn it down', 'a bit quieter' — it is one call rather than a read followed by a write, which is a " +
+        "noticeable difference when the user is waiting to hear the result.",
+      provider: AUTOMATION_PROVIDER,
+      riskLevel: "local_modification",
+      inputSchema: z.object({ delta: z.number().min(-100).max(100) }),
+      outputSchema: z.number(),
+      execute: ({ delta }) => adjustVolume(delta),
     }),
   ];
 }

@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { isWindows, machineNoun } from "@jarvis/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -46,7 +47,7 @@ export async function run(file: string, args: string[], options: RunOptions = {}
     const err = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
     if (err.code === "ENOENT") {
       throw new ActuatorError(
-        `The \`${file}\` command is not available on this Mac, so this action cannot run.`,
+        `The \`${file}\` command is not available on this ${machineNoun()}, so this action cannot run.`,
         "command_not_found",
       );
     }
@@ -118,11 +119,23 @@ function runWithStdin(file: string, args: string[], stdin: string, timeoutMs: nu
 }
 
 /**
- * True when a process with exactly this name is running. Uses `pgrep` rather than
- * System Events so that "is Music open?" never triggers an Automation permission
- * prompt — the tier-1 promise is a sub-second answer with no dialog.
+ * True when a process with exactly this name is running.
+ *
+ * `pgrep` on macOS rather than System Events, so that "is Music open?" never triggers an
+ * Automation permission prompt — the tier-1 promise is a sub-second answer with no dialog.
+ * `tasklist` on Windows rather than a PowerShell `Get-Process`, for the same reason in a
+ * different currency: it is a plain executable that answers in ~30ms, where spawning
+ * PowerShell would cost the better part of a second before it did any work.
  */
 export async function isProcessRunning(processName: string): Promise<boolean> {
+  if (isWindows()) {
+    const image = processName.toLowerCase().endsWith(".exe") ? processName : `${processName}.exe`;
+    // /NH drops the header row; a filter that matches nothing still exits 0 and prints an
+    // "INFO: No tasks" line, so the image name has to be looked for in the output rather
+    // than inferred from the exit code.
+    const result = await run("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/NH"], { timeoutMs: 5_000 });
+    return result.exitCode === 0 && result.stdout.toLowerCase().includes(image.toLowerCase());
+  }
   const result = await run("pgrep", ["-x", processName], { timeoutMs: 5_000 });
   return result.exitCode === 0 && result.stdout.trim().length > 0;
 }

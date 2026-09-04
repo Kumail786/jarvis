@@ -54,6 +54,21 @@ export interface ExecutionContext {
   signal?: AbortSignal;
 }
 
+/**
+ * An image a capability produced, for a model that can look at it.
+ *
+ * Exists because the default presentation — JSON-stringify the result into a text block —
+ * is actively harmful for a screenshot. Base64 in a text block is not an image to a model:
+ * it cannot see it, and a 1920x1080 PNG costs roughly a hundred thousand tokens as text
+ * versus about a thousand as an image. An agent handed that has been blinded and billed
+ * for the privilege.
+ */
+export interface CapabilityImage {
+  /** Raw base64, no data: prefix. */
+  base64: string;
+  mimeType: `image/${string}`;
+}
+
 export interface Capability<TInput = unknown, TOutput = unknown> {
   id: string;
   name: string;
@@ -65,6 +80,12 @@ export interface Capability<TInput = unknown, TOutput = unknown> {
   /** Extra permission scopes this call needs beyond its own risk tier (rare). */
   requiredPermissions?: string[];
   execute(input: TInput, ctx: ExecutionContext): Promise<TOutput>;
+  /**
+   * Pulls the image out of a result so the caller can present it as one, and says what
+   * should be left in the accompanying text. Implement it on any capability whose output
+   * carries image bytes; omit it and the result is serialised as JSON like everything else.
+   */
+  presentImage?(output: TOutput): { image: CapabilityImage; text: unknown } | undefined;
 }
 
 /** A capability's metadata without its handler — what gets shown to the planner/LLM. */

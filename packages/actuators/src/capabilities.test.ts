@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isWindows } from "@jarvis/shared";
 import {
   describeAppleScriptFailure,
   escapeAppleScriptString,
@@ -17,7 +18,7 @@ import {
   nowPlayingScript,
   parseNowPlayingOutput,
 } from "./media.js";
-import { buildNoteHtml, createNoteScript } from "./notes.js";
+import { buildNoteHtml, createNoteScript, slugifyTitle } from "./notes.js";
 import { appleScriptDateStatements, createReminderScript, parseDueDate } from "./reminders.js";
 import { buildShortcutRunArgs, parseShortcutList } from "./shortcuts.js";
 
@@ -26,7 +27,10 @@ const SEP = "\u001f";
 describe("createActuatorCapabilities", () => {
   const capabilities = createActuatorCapabilities();
 
-  it("exposes exactly the tier-1 actuator ids", () => {
+  // Shortcuts.app has no Windows counterpart, so those two are registered only where they
+  // can actually run — the registry is meant to describe what this machine can do, not what
+  // some machine could.
+  it("exposes exactly the tier-1 actuator ids for this platform", () => {
     expect(capabilities.map((c) => c.id)).toEqual([
       "media.play_pause",
       "media.next",
@@ -36,11 +40,15 @@ describe("createActuatorCapabilities", () => {
       "media.set_volume",
       "app.open",
       "app.open_url",
-      "shortcuts.list",
-      "shortcuts.run",
+      ...(isWindows() ? [] : ["shortcuts.list", "shortcuts.run"]),
       "notes.create",
       "reminders.create",
     ]);
+  });
+
+  it("registers Shortcuts only on macOS", () => {
+    const ids = new Set(capabilities.map((c) => c.id));
+    expect(ids.has("shortcuts.run")).toBe(!isWindows());
   });
 
   it("has no duplicate ids", () => {
@@ -53,10 +61,10 @@ describe("createActuatorCapabilities", () => {
     expect(byId.get("media.now_playing")).toBe("read_safe");
     expect(byId.get("app.open")).toBe("read_safe");
     expect(byId.get("app.open_url")).toBe("read_safe");
-    expect(byId.get("shortcuts.list")).toBe("read_safe");
+    if (!isWindows()) expect(byId.get("shortcuts.list")).toBe("read_safe");
     expect(byId.get("media.play_pause")).toBe("local_modification");
     expect(byId.get("media.set_volume")).toBe("local_modification");
-    expect(byId.get("shortcuts.run")).toBe("local_modification");
+    if (!isWindows()) expect(byId.get("shortcuts.run")).toBe("local_modification");
     expect(byId.get("notes.create")).toBe("local_modification");
     expect(byId.get("reminders.create")).toBe("local_modification");
   });
@@ -75,6 +83,7 @@ describe("createActuatorCapabilities", () => {
     expect(playSearch?.inputSchema.safeParse({ query: "rumours" }).success).toBe(true);
     expect(playSearch?.inputSchema.safeParse({ query: "" }).success).toBe(false);
     expect(playSearch?.inputSchema.safeParse({ query: "x", app: "tidal" }).success).toBe(false);
+    expect(playSearch?.inputSchema.safeParse({ query: "x", app: "spotify" }).success).toBe(true);
 
     const setVolume = capabilities.find((c) => c.id === "media.set_volume");
     expect(setVolume?.inputSchema.safeParse({ level: 40 }).success).toBe(true);
@@ -429,5 +438,43 @@ describe("createNoteScript", () => {
     expect(script).toContain('make new note at folder "Notes" with properties theProps');
     expect(script).toContain("on error");
     expect(script).toContain("make new note with properties theProps");
+  });
+});
+
+describe("slugifyTitle", () => {
+  it("keeps an ordinary title intact", () => {
+    expect(slugifyTitle("Groceries for Friday")).toBe("Groceries for Friday");
+  });
+
+  it("replaces the characters Win32 rejects in a file name", () => {
+    expect(slugifyTitle('Q3: revenue/margin <draft>')).toBe("Q3 revenue margin draft");
+    expect(slugifyTitle('a"b|c?d*e\\f')).toBe("a b c d e f");
+  });
+
+  it("strips control characters rather than writing them into a file name", () => {
+    expect(slugifyTitle("before\u0000after\u001F")).toBe("before after");
+  });
+
+  it("refuses to produce a reserved device name", () => {
+    // "CON.md" is not a file Windows will create, and the failure surfaces as a
+    // permissions error that has nothing to do with permissions.
+    expect(slugifyTitle("CON")).toBe("CON note");
+    expect(slugifyTitle("lpt1")).toBe("lpt1 note");
+  });
+
+  it("never returns a name Windows would trim to nothing", () => {
+    expect(slugifyTitle("   ")).toBe("Note");
+    expect(slugifyTitle("///")).toBe("Note");
+    expect(slugifyTitle("report...")).toBe("report");
+  });
+
+  it("keeps unicode titles, which are legal on both platforms", () => {
+    expect(slugifyTitle("اردو نوٹ")).toBe("اردو نوٹ");
+  });
+
+  it("truncates without leaving a trailing space", () => {
+    const slug = slugifyTitle("x".repeat(200));
+    expect(slug.length).toBe(80);
+    expect(slug.trim()).toBe(slug);
   });
 });

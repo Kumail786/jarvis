@@ -1,5 +1,9 @@
+import { isWindows } from "@jarvis/shared";
 import { escapeHtml, quoteAppleScriptString, tryAppleScript } from "./applescript.js";
 import { ActuatorError } from "./exec.js";
+import { createNote as createNoteWindows } from "./notes-win32.js";
+
+export { notesDirectory, slugifyTitle } from "./notes-win32.js";
 
 /**
  * Notes.app stores note bodies as HTML and derives the displayed title from the
@@ -42,6 +46,8 @@ export async function createNote(title: string, body: string): Promise<CreateNot
   if (trimmedTitle.length === 0) {
     throw new ActuatorError("A note title is required.", "invalid_input");
   }
+  if (isWindows()) return createNoteWindows(trimmedTitle, body);
+
   const result = await tryAppleScript(createNoteScript(trimmedTitle, body), {
     appName: "Notes",
     timeoutMs: 30_000,

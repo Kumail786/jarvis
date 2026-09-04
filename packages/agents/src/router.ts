@@ -45,15 +45,20 @@ function simple(label: string, capabilityId: string, input: Record<string, unkno
   };
 }
 
+/**
+ * One capability call, not a read followed by a write.
+ *
+ * The fast path exists to answer in milliseconds, and the read/write pair spent two
+ * round trips through a platform helper to do it — about 1.5s on Windows, where each one
+ * is a PowerShell process that compiles a Core Audio shim before it can do anything.
+ * `system.volume.adjust` does the arithmetic on the far side of that boundary.
+ */
 function adjustVolume(delta: number): FastPathAction {
   return {
     label: delta > 0 ? "system.volume.up" : "system.volume.down",
     run: async (ctx) => {
-      const current = await call(ctx, "system.volume.get", {});
-      const level = typeof current === "number" ? current : 50;
-      const next = Math.max(0, Math.min(100, Math.round(level + delta)));
-      await call(ctx, "system.volume.set", { level: next });
-      return `Volume ${next}.`;
+      const next = await call(ctx, "system.volume.adjust", { delta });
+      return typeof next === "number" ? `Volume ${next}.` : "Volume changed.";
     },
   };
 }

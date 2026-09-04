@@ -15,25 +15,56 @@ import type { CapabilityToolIndex } from "./capability-tools.js";
  * its user, and an allowlist made it ask before every `osascript` query and every `git`
  * subcommand, which trained the user to approve reflexively. Reflexive approval is worse
  * than no prompt, because it also covers the prompts that matter.
+ *
+ * Both platforms' vocabularies are listed unconditionally rather than selected by
+ * `process.platform`. A Windows machine can have Git Bash and WSL on it, a Mac can have
+ * PowerShell, and the cost of an irrelevant pattern is one wasted regex test — while the cost
+ * of a missing one is an unprompted `Remove-Item -Recurse -Force`.
  */
 const DESTRUCTIVE_SHELL: RegExp[] = [
+  // Cross-platform: git, npm, and credential paths look the same everywhere.
+  /\bgit\s+push\b[^\n]*--force|--force[^\n]*\bgit\s+push\b/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[a-z]*f/i,
+  /\bnpm\s+(publish|unpublish)\b/i,
+  /\.ssh[/\\]id_[a-z]+|\.aws[/\\]credentials|\.config[/\\]gh[/\\]hosts/i,
+
+  // POSIX shells.
   /\brm\s+-[a-z]*[rf]/i,
   /\bsudo\b/i,
   /\bdd\s+if=/i,
   /\bmkfs\b/i,
   /\b(shutdown|reboot|halt)\b/i,
-  /\bgit\s+push\b[^\n]*--force|--force[^\n]*\bgit\s+push\b/i,
-  /\bgit\s+reset\s+--hard\b/i,
-  /\bgit\s+clean\s+-[a-z]*f/i,
-  /\bnpm\s+(publish|unpublish)\b/i,
   /\bkillall\b/i,
   /\bchmod\s+(-R\s+)?777\b/i,
   /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh)\b/i,
   />\s*\/dev\/r?disk/i,
   /\b(launchctl|systemctl)\s+(unload|disable|stop)\b/i,
-  /\.ssh\/id_[a-z]+|\.aws\/credentials|\.config\/gh\/hosts/i,
   /\bsecurity\s+(delete|dump)-keychain\b/i,
   /\bdefaults\s+delete\b/i,
+
+  // PowerShell and cmd.exe. Without these the gate is effectively open on Windows: none of
+  // the POSIX patterns above match `Remove-Item -Recurse -Force`, which is the single most
+  // likely way an agent destroys a Windows machine.
+  /\bRemove-Item\b[^\n]*-(Recurse|Force)\b/i,
+  /\bri\s+[^\n]*-(Recurse|Force)\b/i,
+  /\b(rd|rmdir)\s+\/s\b/i,
+  /\bdel\s+\/[sq]\b/i,
+  /\bformat(-Volume)?\b\s+[a-z]:/i,
+  /\bClear-Disk\b|\bInitialize-Disk\b|\bRemove-Partition\b/i,
+  /\b(Stop|Restart)-Computer\b/i,
+  /\bStop-Process\b[^\n]*-Force\b/i,
+  /\bSet-ExecutionPolicy\b/i,
+  /\bStart-Process\b[^\n]*-Verb\s+RunAs\b/i,
+  /\b(Remove|Set)-Item(Property)?\b[^\n]*HK(LM|CU|CR|U|CC):/i,
+  /\breg\s+(delete|add)\b/i,
+  /\bcipher\s+\/w\b/i,
+  /\btakeown\b|\bicacls\b[^\n]*\/grant\b/i,
+  /\bSet-(Service|Acl)\b|\bStop-Service\b/i,
+  /\bbcdedit\b|\bvssadmin\s+delete\b|\bwbadmin\s+delete\b/i,
+  // The PowerShell equivalent of `curl … | sh`.
+  /\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]*\|\s*(iex|Invoke-Expression)\b/i,
+  /\bUninstall-(Module|Package|WindowsFeature)\b/i,
 ];
 
 /** Tool names that destroy or irreversibly alter something, whatever server they come from. */

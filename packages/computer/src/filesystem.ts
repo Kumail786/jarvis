@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { isWindows, runPowerShell } from "@jarvis/shared";
 
 const DEFAULT_IGNORED_DIRS = new Set([
   "node_modules",
@@ -10,6 +11,11 @@ const DEFAULT_IGNORED_DIRS = new Set([
   "dist",
   "build",
   ".DS_Store",
+  // Windows equivalents: Explorer's per-folder view state, and the thumbnail cache.
+  "desktop.ini",
+  "Thumbs.db",
+  "$RECYCLE.BIN",
+  "System Volume Information",
 ]);
 
 export interface DirectoryEntry {
@@ -83,8 +89,16 @@ export async function statPath(path: string): Promise<DirectoryEntry> {
   };
 }
 
-/** Moves to ~/.Trash rather than permanently deleting (PLAN.md §6 — Trash files, don't hard-delete). */
+/**
+ * Moves to the platform's undo bin rather than permanently deleting (PLAN.md §6 — Trash
+ * files, don't hard-delete). The point of the capability is recoverability, so each platform
+ * uses the bin the user already knows how to restore from.
+ */
 export async function trashPath(path: string): Promise<string> {
+  return isWindows() ? recycleOnWindows(path) : trashOnDarwin(path);
+}
+
+async function trashOnDarwin(path: string): Promise<string> {
   const trashDir = join(homedir(), ".Trash");
   await mkdir(trashDir, { recursive: true });
   let destination = join(trashDir, basename(path));
@@ -99,6 +113,38 @@ export async function trashPath(path: string): Promise<string> {
   }
   await rename(path, destination);
   return destination;
+}
+
+/**
+ * The real Recycle Bin, via the shell API that Explorer itself uses.
+ *
+ * Moving the file into `C:\$Recycle.Bin` by hand would look equivalent and is not: the bin
+ * only knows how to restore something if the accompanying `$I` metadata record exists, so a
+ * hand-moved file becomes unrecoverable rubbish that still occupies the bin. `FileSystem
+ * .DeleteDirectory/DeleteFile` with `RecycleOption.SendToRecycleBin` writes that record, so
+ * "Restore" works in Explorer afterwards. `UIOption.OnlyErrorDialogs` keeps it from putting
+ * a confirmation dialog on screen that nobody is there to answer.
+ */
+async function recycleOnWindows(path: string): Promise<string> {
+  const info = await stat(path);
+  const method = info.isDirectory() ? "DeleteDirectory" : "DeleteFile";
+  const script = `
+Add-Type -AssemblyName Microsoft.VisualBasic
+[Microsoft.VisualBasic.FileIO.FileSystem]::${method}(
+  ${psLiteral(path)},
+  [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+  [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)`;
+
+  const result = await runPowerShell(script, { timeoutMs: 60_000 });
+  if (result.exitCode !== 0) {
+    throw new Error(`Could not move "${path}" to the Recycle Bin: ${result.stderr.trim()}`);
+  }
+  return "Recycle Bin";
+}
+
+/** A PowerShell single-quoted literal: only `'` is special inside one, doubled to escape. */
+function psLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
 }
 
 /** Permanent deletion — only ever invoked after explicit "dangerous"-tier approval. */

@@ -8,14 +8,17 @@
     "node": ">=22"
   },
   "packageManager": "pnpm@10.26.0",
+  "//test": "Every package's test script caps vitest at 4 workers. Vitest otherwise starts one worker thread per CPU core, and turbo runs several packages at once, so a 12-core machine tries to hold ~100 Node workers plus a native SQLite mapping each. macOS and Linux overcommit and get away with it; Windows charges every reservation against the pagefile up front and fails the allocation outright, which surfaced as better-sqlite3 reporting 'The paging file is too small for this operation to complete' — an out-of-memory wearing a database error's clothes.",
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
-    "clean": "turbo run clean && rm -rf node_modules",
-    "install:mac": "scripts/install-mac-app.sh"
+    "clean": "turbo run clean && node -e \"require('node:fs').rmSync('node_modules',{recursive:true,force:true})\"",
+    "install:mac": "scripts/install-mac-app.sh",
+    "install:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows-app.ps1",
+    "dashboard": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1"
   },
   "devDependencies": {
     "turbo": "^2.3.3",
@@ -28,6 +31,8 @@
     "@types/node": "^22.10.7"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["better-sqlite3"]
+    "//": "No dependency needs a compile step, on either platform. better-sqlite3 >=13 ships prebuilt binaries for darwin/linux/win32 (x64 and arm64) and loads them through node-gyp-build, so allowing it to build meant pnpm inferring `node-gyp rebuild` from its binding.gyp and demanding a full C++ toolchain — Xcode on macOS, Visual Studio Build Tools on Windows — to produce a binary that was already in the tarball. esbuild's install script only verifies the platform binary that pnpm already resolved through optionalDependencies. Both are listed as ignored rather than merely unapproved so `pnpm install` finishes without a warning telling the reader to reconsider a decision that was made deliberately.",
+    "onlyBuiltDependencies": [],
+    "ignoredBuiltDependencies": ["better-sqlite3", "esbuild"]
   }
 }

@@ -73,6 +73,22 @@ const NAMESPACE_LABELS: Record<string, string> = {
   skills: "Using a skill",
 };
 
+/**
+ * The `desktop.*` namespace spans several unrelated actions — launching an app, moving a
+ * window, taking a screenshot, typing — so one label for the whole namespace would be wrong
+ * most of the time. These are matched on the second segment instead.
+ *
+ * (Before the macOS/Windows split these were `mac.*` and had no entry at all, so the feed
+ * showed "Working on mac screen capture".)
+ */
+const DESKTOP_LABELS: Record<string, string> = {
+  app: "Controlling an app",
+  window: "Arranging windows",
+  screen: "Looking at the screen",
+  input: "Using the keyboard and mouse",
+  clipboard: "Using the clipboard",
+};
+
 /** Display spellings for service names that capitalisation alone would get wrong. */
 const SERVICE_NAMES: Record<string, string> = {
   ai: "AI",
@@ -188,6 +204,10 @@ function namespaceLabel(action: string): string | null {
   const rest = action.slice(separator + 1).toLowerCase();
   if (namespace === "filesystem" || namespace === "file" || namespace === "files") {
     return filesystemLabel(rest);
+  }
+  if (namespace === "desktop") {
+    const area = rest.split("_")[0] ?? "";
+    return DESKTOP_LABELS[area] ?? "Controlling an app";
   }
   return NAMESPACE_LABELS[namespace] ?? null;
 }

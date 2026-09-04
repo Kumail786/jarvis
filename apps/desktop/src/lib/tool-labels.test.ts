@@ -125,3 +125,21 @@ describe("activity feed text", () => {
     expect(activityToolLabel("✓ ToolSearch")).toBeNull();
   });
 });
+
+describe("desktop capabilities", () => {
+  it("says what each area of the desktop namespace is actually doing", () => {
+    expect(toolLabel("desktop.screen.capture")).toBe("Looking at the screen");
+    expect(toolLabel("desktop.window.focus")).toBe("Arranging windows");
+    expect(toolLabel("desktop.input.type")).toBe("Using the keyboard and mouse");
+    expect(toolLabel("desktop.clipboard.get")).toBe("Using the clipboard");
+    expect(toolLabel("desktop.app.launch")).toBe("Controlling an app");
+  });
+
+  it("falls back to a sensible phrase for an unseen desktop action", () => {
+    expect(toolLabel("desktop.something.new")).toBe("Controlling an app");
+  });
+
+  it("labels them the same whether they arrive dotted or as SDK tool names", () => {
+    expect(toolLabel("mcp__jarvis__desktop_screen_capture")).toBe("Looking at the screen");
+  });
+});

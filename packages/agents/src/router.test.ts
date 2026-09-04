@@ -57,12 +57,22 @@ describe("matchFastPath", () => {
     expect(execute).toHaveBeenLastCalledWith("system.volume.set", { level: 100 }, expect.anything());
   });
 
-  it("reads the current volume before adjusting it relatively", async () => {
-    const execute = vi.fn().mockResolvedValueOnce(30).mockResolvedValueOnce(null);
+  it("adjusts the volume relatively in a single capability call", async () => {
+    // One call, not a read followed by a write. The pair cost two round trips through a
+    // platform helper — about 1.5s on Windows, where each is a PowerShell process that
+    // compiles a Core Audio shim first — which is not a fast path by any reading.
+    const execute = vi.fn().mockResolvedValue(40);
     const reply = await matchFastPath("volume up")?.run(contextWith(execute));
-    expect(execute).toHaveBeenNthCalledWith(1, "system.volume.get", {}, expect.anything());
-    expect(execute).toHaveBeenNthCalledWith(2, "system.volume.set", { level: 40 }, expect.anything());
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith("system.volume.adjust", { delta: 10 }, expect.anything());
     expect(reply).toBe("Volume 40.");
+  });
+
+  it("still answers when the platform cannot report the resulting level", async () => {
+    const execute = vi.fn().mockResolvedValue(undefined);
+    const reply = await matchFastPath("quieter")?.run(contextWith(execute));
+    expect(execute).toHaveBeenCalledWith("system.volume.adjust", { delta: -10 }, expect.anything());
+    expect(reply).toBe("Volume changed.");
   });
 
   it("routes a search-and-play request with the spoken query", async () => {

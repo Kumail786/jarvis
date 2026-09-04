@@ -1,4 +1,4 @@
-import { runPeekaboo } from "./peekaboo-client.js";
+import { runAutomation } from "./automation.js";
 
 export interface AppInfo {
   name: string;
@@ -9,28 +9,28 @@ export interface AppInfo {
 }
 
 export async function listApps(): Promise<AppInfo[]> {
-  const data = await runPeekaboo<{ apps: AppInfo[] }>(["app", "list"]);
+  const data = await runAutomation<{ apps: AppInfo[] }>(["app", "list"]);
   return data.apps;
 }
 
 export async function launchApp(app: string, options?: { foreground?: boolean }): Promise<unknown> {
   const args = ["app", "launch", app];
   if (options?.foreground) args.push("--foreground");
-  return runPeekaboo(args);
+  return runAutomation(args);
 }
 
 export async function quitApp(app: string, options?: { force?: boolean }): Promise<unknown> {
   const args = ["app", "quit", "--app", app];
   if (options?.force) args.push("--force");
-  return runPeekaboo(args);
+  return runAutomation(args);
 }
 
 export async function focusApp(app: string): Promise<unknown> {
-  return runPeekaboo(["app", "focus", "--app", app]);
+  return runAutomation(["app", "focus", "--app", app]);
 }
 
 export async function hideApp(app: string): Promise<unknown> {
-  return runPeekaboo(["app", "hide", "--app", app]);
+  return runAutomation(["app", "hide", "--app", app]);
 }
 
 export interface WindowInfo {
@@ -43,7 +43,7 @@ export interface WindowInfo {
 }
 
 export async function listWindows(app: string): Promise<WindowInfo[]> {
-  const data = await runPeekaboo<{ windows: WindowInfo[] }>(["window", "list", "--app", app]);
+  const data = await runAutomation<{ windows: WindowInfo[] }>(["window", "list", "--app", app]);
   return data.windows;
 }
 
@@ -65,27 +65,27 @@ function windowTargetArgs(target: WindowTarget): string[] {
 }
 
 export async function focusWindow(target: WindowTarget): Promise<unknown> {
-  return runPeekaboo(["window", "focus", ...windowTargetArgs(target)]);
+  return runAutomation(["window", "focus", ...windowTargetArgs(target)]);
 }
 
 export async function closeWindow(target: WindowTarget): Promise<unknown> {
-  return runPeekaboo(["window", "close", ...windowTargetArgs(target)]);
+  return runAutomation(["window", "close", ...windowTargetArgs(target)]);
 }
 
 export async function minimizeWindow(target: WindowTarget): Promise<unknown> {
-  return runPeekaboo(["window", "minimize", ...windowTargetArgs(target)]);
+  return runAutomation(["window", "minimize", ...windowTargetArgs(target)]);
 }
 
 export async function maximizeWindow(target: WindowTarget): Promise<unknown> {
-  return runPeekaboo(["window", "maximize", ...windowTargetArgs(target)]);
+  return runAutomation(["window", "maximize", ...windowTargetArgs(target)]);
 }
 
 export async function moveWindow(target: WindowTarget, x: number, y: number): Promise<unknown> {
-  return runPeekaboo(["window", "move", ...windowTargetArgs(target), "--x", String(x), "--y", String(y)]);
+  return runAutomation(["window", "move", ...windowTargetArgs(target), "--x", String(x), "--y", String(y)]);
 }
 
 export async function resizeWindow(target: WindowTarget, width: number, height: number): Promise<unknown> {
-  return runPeekaboo([
+  return runAutomation([
     "window",
     "resize",
     ...windowTargetArgs(target),

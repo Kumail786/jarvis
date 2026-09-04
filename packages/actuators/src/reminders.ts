@@ -1,5 +1,9 @@
+import { isWindows } from "@jarvis/shared";
 import { quoteAppleScriptString, tryAppleScript } from "./applescript.js";
 import { ActuatorError } from "./exec.js";
+import { createReminder as createReminderWindows } from "./reminders-win32.js";
+
+export { taskNameFor } from "./reminders-win32.js";
 
 /**
  * AppleScript has no way to parse an ISO 8601 string, so a due date is assembled
@@ -61,6 +65,8 @@ export async function createReminder(title: string, dueDateIso?: string): Promis
     throw new ActuatorError("A reminder title is required.", "invalid_input");
   }
   const dueDate = dueDateIso !== undefined ? parseDueDate(dueDateIso) : undefined;
+  if (isWindows()) return createReminderWindows(trimmedTitle, dueDate);
+
   const result = await tryAppleScript(createReminderScript(trimmedTitle, dueDate), {
     appName: "Reminders",
     timeoutMs: 30_000,

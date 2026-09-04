@@ -170,9 +170,15 @@ importers:
 
   packages/actuators:
     dependencies:
+      '@jarvis/computer':
+        specifier: workspace:*
+        version: link:../computer
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core
+      '@jarvis/shared':
+        specifier: workspace:*
+        version: link:../shared
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -270,6 +276,9 @@ importers:
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core
+      '@jarvis/shared':
+        specifier: workspace:*
+        version: link:../shared
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -286,6 +295,9 @@ importers:
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core
+      '@jarvis/shared':
+        specifier: workspace:*
+        version: link:../shared
       zod:
         specifier: ^3.24.1
         version: 3.25.76

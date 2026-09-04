@@ -6,6 +6,40 @@ export {
   ANTHROPIC_API_KEY_KEYCHAIN_SERVICE,
 } from "./keychain.js";
 
+export {
+  ANTHROPIC_API_KEY_SECRET,
+  AZURE_SPEECH_SECRET,
+  deleteSecret,
+  readSecret,
+  readSecretSync,
+  secretStoreName,
+  writeSecret,
+  type SecretBackend,
+} from "./secrets.js";
+
+export {
+  PlatformUnsupportedError,
+  SUPPORTED_PLATFORMS,
+  currentPlatform,
+  isMac,
+  isWindows,
+  machineNoun,
+  platformLabel,
+  selectByPlatform,
+  type SupportedPlatform,
+} from "./platform.js";
+
+export {
+  POWERSHELL,
+  encodePowerShellCommand,
+  runPowerShell,
+  runPowerShellFile,
+  runPowerShellWithInput,
+  runPowerShellWithInputSync,
+  type PowerShellOptions,
+  type PowerShellResult,
+} from "./powershell.js";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface Logger {

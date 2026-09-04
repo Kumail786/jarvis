@@ -12,6 +12,29 @@ const DAEMON_PORT = 4317;
 /** How long a fresh reply keeps the orb in its outward "speaking" state. */
 const RESPONDING_MS = 4500;
 
+/** True inside the Tauri shell, false when this bundle is served to an ordinary browser. */
+function runningInTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * The dashboard served over `vite dev`, for working on the UI without a Rust toolchain.
+ *
+ * The token is taken from this page's own query string, and that is the whole mechanism —
+ * deliberately. It would be far more convenient for the dev server to read
+ * `~/.jarvis/daemon-token` and hand it to the page, and that would also hand it to *any*
+ * page: an endpoint that returns the token on request is one `fetch` away from any site
+ * the browser happens to have open, which is precisely the attack the token exists to stop
+ * (WebSockets ignore the same-origin policy, so a known localhost port is otherwise
+ * reachable from anywhere). Requiring the token in the URL keeps the property that matters:
+ * you cannot connect unless you already knew the secret.
+ */
+function tokenFromPageUrl(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const token = new URLSearchParams(window.location.search).get("token");
+  return token && token.trim().length > 0 ? token.trim() : undefined;
+}
+
 /**
  * The daemon writes its token on first start, which may be after this window appears
  * (the app spawns the daemon itself), so this retries rather than failing once.
@@ -21,6 +44,13 @@ function useDaemonUrl(): string {
 
   useEffect(() => {
     let cancelled = false;
+
+    if (!runningInTauri()) {
+      const token = tokenFromPageUrl();
+      if (token) setUrl(`ws://127.0.0.1:${DAEMON_PORT}/?token=${encodeURIComponent(token)}`);
+      return;
+    }
+
     const load = async (): Promise<void> => {
       for (let attempt = 0; attempt < 60 && !cancelled; attempt += 1) {
         try {

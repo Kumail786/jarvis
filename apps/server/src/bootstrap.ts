@@ -12,6 +12,7 @@ import { ClaudeCodeAgent, createClaudeCapabilities } from "@jarvis/claude";
 import { MemoryStore, createMemoryCapabilities } from "@jarvis/memory";
 import { Brain } from "@jarvis/agents";
 import { SkillRegistry, createSkillCapabilities } from "@jarvis/skills";
+import { resolveModel, resolveSessionMaxAgeHours } from "./config.js";
 
 export interface CreateJarvisOptions {
   /** How Jarvis asks the human for approval on consequential/dangerous actions. */
@@ -78,6 +79,14 @@ export async function createJarvis(options: CreateJarvisOptions): Promise<Jarvis
   const skills = new SkillRegistry(join(dataDir, "skills"));
   registry.registerAll(createSkillCapabilities(skills));
 
+  // An explicit option wins, then JARVIS_MODEL, then ~/.jarvis/config.json. Undefined means
+  // the Agent SDK picks, which is the account default — worth knowing, because if that
+  // default is Opus then every screenshot-and-click step of a GUI task is billed at Opus
+  // rates. The resolved value is logged so "which model is this running on?" is answerable
+  // from the daemon's own output rather than by reading source.
+  const model = resolveModel(dataDir, options.model, logger);
+  logger.info(`Reasoning model: ${model ?? "account default (no override set)"}`);
+
   const brain = new Brain({
     registry,
     tasks,
@@ -88,7 +97,8 @@ export async function createJarvis(options: CreateJarvisOptions): Promise<Jarvis
     // across restarts instead of reappearing on the next call.
     rules: new PermissionRuleStore(join(dataDir, "permissions.json")),
     dataDir,
-    ...(options.model ? { model: options.model } : {}),
+    ...(model ? { model } : {}),
+    sessionMaxAgeHours: resolveSessionMaxAgeHours(dataDir, logger),
     cwd: options.cwd ?? homedir(),
   });
 

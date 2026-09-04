@@ -2,6 +2,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -16,13 +19,53 @@ fn daemon_is_listening() -> bool {
 
 /// The daemon (packages/tasks + friends, run via apps/cli) is a plain Node process, not
 /// something Tauri's sidecar bundling covers out of the box — that would mean vendoring a
-/// full Node runtime plus every native addon (better-sqlite3, Playwright's Chromium,
-/// Peekaboo) into the bundle, which is real installer engineering beyond this pass. This
-/// resolves the CLI entry point from the checkout this app was *built* on, via a path
+/// full Node runtime plus every native addon (better-sqlite3, Playwright's Chromium, and on
+/// macOS Peekaboo) into the bundle, which is real installer engineering beyond this pass.
+/// This resolves the CLI entry point from the checkout this app was *built* on, via a path
 /// baked in at compile time — it makes the app double-clickable and self-starting on this
-/// Mac, not a portable installer for other machines.
+/// machine, not a portable installer for other machines.
 fn cli_entry_path() -> std::path::PathBuf {
   std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../cli/dist/index.js")).to_path_buf()
+}
+
+/// Starts the daemon without flashing a console window.
+///
+/// On Windows, spawning `node` from a GUI application allocates a console for the child,
+/// which appears as an empty black window that then sits in the taskbar for as long as
+/// Jarvis is running. CREATE_NO_WINDOW (0x08000000) suppresses it. There is no equivalent
+/// problem on macOS, so the two paths differ only by that flag.
+fn spawn_daemon(entry: &std::path::Path) -> std::io::Result<std::process::Child> {
+  let mut command = Command::new("node");
+  command
+    .arg(entry)
+    .arg("start")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+
+  #[cfg(windows)]
+  command.creation_flags(0x0800_0000);
+
+  command.spawn()
+}
+
+/// The user's home directory, whatever the platform calls it.
+///
+/// `HOME` is not set on Windows — a bare `env::var("HOME")` there fails, and the webview
+/// never gets the token, so the dashboard silently never connects.
+fn home_directory() -> Option<std::path::PathBuf> {
+  std::env::var_os("HOME")
+    .or_else(|| std::env::var_os("USERPROFILE"))
+    .map(std::path::PathBuf::from)
+    .or_else(|| {
+      // Domain-joined Windows machines sometimes have USERPROFILE unset in a service-like
+      // context but still expose the two halves it is built from.
+      let drive = std::env::var_os("HOMEDRIVE")?;
+      let path = std::env::var_os("HOMEPATH")?;
+      let mut combined = std::path::PathBuf::from(drive);
+      combined.push(path);
+      Some(combined)
+    })
 }
 
 /// Shows a blocking native alert so a failure is visible to whoever double-clicked the
@@ -33,8 +76,8 @@ fn alert_daemon_failed(app: &AppHandle, detail: &str) {
   app
     .dialog()
     .message(format!(
-      "Jarvis couldn't start.\n\n{detail}\n\nMake sure Node.js is installed and this app \
-       wasn't moved out of the folder it was built in — see the setup guide in the repo's README."
+      "Jarvis couldn't start.\n\n{detail}\n\nMake sure Node.js is installed and on PATH, and that \
+       this app wasn't moved out of the folder it was built in — see the setup guide in the repo's README."
     ))
     .kind(MessageDialogKind::Error)
     .title("Jarvis")
@@ -60,13 +103,7 @@ fn ensure_daemon_running(app: AppHandle) {
   }
 
   log::info!("No Jarvis daemon found — starting one from {}", entry.display());
-  let spawned = Command::new("node")
-    .arg(&entry)
-    .arg("start")
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .spawn();
+  let spawned = spawn_daemon(&entry);
 
   if let Err(error) = spawned {
     alert_daemon_failed(&app, &format!("Failed to launch the Node process: {error}"));
@@ -92,12 +129,13 @@ fn ensure_daemon_running(app: AppHandle) {
 ///
 /// The token is deliberately not embedded in the frontend bundle or passed on a URL the
 /// page could leak — the webview asks for it at runtime, and only this app can read the
-/// 0600 file. Returns an error while the daemon is still starting and has yet to write it,
-/// which the frontend retries.
+/// file (mode 0600 on macOS, a single-user ACL on Windows; see apps/server/src/auth.ts).
+/// Returns an error while the daemon is still starting and has yet to write it, which the
+/// frontend retries.
 #[tauri::command]
 fn daemon_token() -> Result<String, String> {
-  let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-  let path = std::path::Path::new(&home).join(".jarvis").join("daemon-token");
+  let home = home_directory().ok_or_else(|| "Could not determine the home directory".to_string())?;
+  let path = home.join(".jarvis").join("daemon-token");
   std::fs::read_to_string(&path)
     .map(|token| token.trim().to_string())
     .map_err(|error| format!("Could not read {}: {error}", path.display()))
@@ -128,12 +166,18 @@ pub fn run() {
       // A monochrome "template" glyph, not the full-color app icon — macOS re-tints
       // template images for the current menu bar (light/dark), which a colored icon
       // can't do and would look visibly wrong in one of the two menu bar themes.
-      let tray_icon = tauri::image::Image::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/icons/tray-icon.png"))
-        .unwrap_or_else(|_| app.default_window_icon().cloned().unwrap());
+      // Windows has no such convention: its notification area shows the icon as-is, and a
+      // monochrome glyph there just looks washed out, so it gets the real app icon.
+      let tray_icon = if cfg!(target_os = "macos") {
+        tauri::image::Image::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/icons/tray-icon.png"))
+          .unwrap_or_else(|_| app.default_window_icon().cloned().unwrap())
+      } else {
+        app.default_window_icon().cloned().unwrap()
+      };
 
       TrayIconBuilder::new()
         .icon(tray_icon)
-        .icon_as_template(true)
+        .icon_as_template(cfg!(target_os = "macos"))
         .menu(&tray_menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
